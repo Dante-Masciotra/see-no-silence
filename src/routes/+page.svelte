@@ -8,10 +8,26 @@
   const state = $state({
     isPlaying: false,
     audioLoaded: false,
+    editMode: false,
+    startAngle: 0,
+    endAngle: 360,
+    barCount: 128,
   });
 
   visualizer.onEnded = () => {
     state.isPlaying = false;
+  };
+
+  visualizer.onAnglesChanged = (startAngle: number, endAngle: number) => {
+    state.startAngle = startAngle;
+    state.endAngle = endAngle;
+  };
+
+  const updateBarCount = () => {
+    visualizer.setBarCount(state.barCount);
+    if (state.editMode) {
+      visualizer.updateEditMode(state.startAngle, state.endAngle);
+    }
   };
 
   $effect(() => {
@@ -23,16 +39,37 @@
     const file = input?.files?.[0];
     if (!file) return;
 
+    if (state.editMode) {
+      state.editMode = false;
+      visualizer.stopEditMode();
+      visualizer.clearCanvas();
+    }
+
     await visualizer.loadFile(file);
     state.audioLoaded = true;
     state.isPlaying = false;
   };
 
   const togglePlayback = async () => {
-    if (!browser || !state.audioLoaded) return;
+    if (!browser || !state.audioLoaded || state.editMode) return;
 
     const isPlaying = await visualizer.togglePlayback();
     state.isPlaying = isPlaying;
+  };
+
+  const toggleEditMode = () => {
+    state.editMode = !state.editMode;
+
+    if (state.editMode) {
+      if (state.isPlaying) {
+        visualizer.stopPlayback();
+        state.isPlaying = false;
+      }
+      visualizer.startEditMode(state.startAngle, state.endAngle);
+    } else {
+      visualizer.stopEditMode();
+      visualizer.clearCanvas();
+    }
   };
 
   onDestroy(() => {
@@ -55,17 +92,59 @@
     <button
       type="button"
       onclick={togglePlayback}
-      disabled={!state.audioLoaded}
+      disabled={!state.audioLoaded || state.editMode}
       class="inline-flex items-center justify-center rounded-full bg-violet-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-gray-600"
     >
       {state.isPlaying ? 'Pause' : 'Play'}
     </button>
+
+    <button
+      type="button"
+      onclick={toggleEditMode}
+      class="inline-flex items-center justify-center rounded-full bg-gray-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-gray-600"
+    >
+      {state.editMode ? 'Exit edit mode' : 'Edit canvas'}
+    </button>
   </div>
+
+  {#if state.editMode}
+    <div class="mb-8 w-full rounded-2xl border border-gray-700 bg-gray-900/80 p-4 text-sm text-gray-200 shadow-xl">
+      <div class="mb-4 flex flex-wrap gap-4">
+        <div class="flex flex-col gap-2">
+          <label class="font-semibold">Start angle (white dot)</label>
+          <span class="text-lg font-bold text-white">{Math.round(state.startAngle)}°</span>
+        </div>
+        <div class="flex flex-col gap-2">
+          <label class="font-semibold">End angle (cyan dot)</label>
+          <span class="text-lg font-bold text-cyan-400">{Math.round(state.endAngle)}°</span>
+        </div>
+        <div class="flex flex-col gap-2">
+          <label class="font-semibold" for="barCount">Bar count</label>
+          <input
+            id="barCount"
+            type="range"
+            min="8"
+            max="128"
+            step="1"
+            bind:value={state.barCount}
+            oninput={updateBarCount}
+            class="w-72"
+          />
+          <span>{state.barCount} bars</span>
+        </div>
+      </div>
+      <p class="text-gray-400">Drag the white and cyan dots on the canvas to adjust the start/end positions for your canvas layout.</p>
+    </div>
+  {/if}
 
   <canvas
     bind:this={canvas}
     width="600"
     height="600"
-    class="rounded-lg shadow-2xl"
+    onmousedown={(e) => visualizer.handleCanvasMouseDown(e)}
+    onmousemove={(e) => visualizer.handleCanvasMouseMove(e)}
+    onmouseup={() => visualizer.handleCanvasMouseUp()}
+    onmouseleave={() => visualizer.handleCanvasMouseUp()}
+    class="rounded-lg shadow-2xl {state.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
   ></canvas>
 </main>
