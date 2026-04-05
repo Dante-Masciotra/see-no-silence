@@ -1,210 +1,43 @@
 <script lang="ts">
   import { browser } from '$app/environment';
   import { onDestroy } from 'svelte';
+  import { AudioVisualizer } from '$lib/audio-visualizer';
 
   let canvas: HTMLCanvasElement | null = null;
-  let audioContext: AudioContext | undefined;
-  let analyser: AnalyserNode | undefined;
-  let audioElement: HTMLAudioElement | undefined;
-  let mediaSource: MediaElementAudioSourceNode | undefined;
-  let audioUrl: string | undefined;
-  let animationId: number | undefined;
-  let fadeId: number | undefined;
-  let visualData = new Uint8Array(0);
+  const visualizer = new AudioVisualizer();
   const state = $state({
     isPlaying: false,
     audioLoaded: false,
   });
 
-  const createAudioContext = () => {
-    if (!audioContext) {
-      const audioCtor = (window.AudioContext || (window as any).webkitAudioContext) as typeof AudioContext;
-      audioContext = new audioCtor();
-      analyser = audioContext.createAnalyser();
-      analyser.fftSize = 256;
-    }
-
-    if (!audioElement) {
-      audioElement = new Audio();
-      audioElement.crossOrigin = 'anonymous';
-      audioElement.preload = 'auto';
-      audioElement.onended = () => {
-        state.isPlaying = false;
-        clearCanvas();
-      };
-    }
-
-    if (!mediaSource && audioElement && analyser) {
-      mediaSource = audioContext.createMediaElementSource(audioElement);
-      mediaSource.connect(analyser);
-      analyser.connect(audioContext.destination);
-    }
+  visualizer.onEnded = () => {
+    state.isPlaying = false;
   };
+
+  $effect(() => {
+    visualizer.setCanvas(canvas);
+  });
 
   const handleFileUpload = async (event: Event) => {
     const input = event.target as HTMLInputElement | null;
     const file = input?.files?.[0];
     if (!file) return;
 
-    if (audioElement && !audioElement.paused) {
-      audioElement.pause();
-    }
-
-    createAudioContext();
-
-    if (!audioElement) return;
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-    }
-
-    audioUrl = URL.createObjectURL(file);
-    audioElement.src = audioUrl;
-    audioElement.load();
-
+    await visualizer.loadFile(file);
     state.audioLoaded = true;
     state.isPlaying = false;
-    if (animationId) cancelAnimationFrame(animationId);
-    if (fadeId) cancelAnimationFrame(fadeId);
-    clearCanvas();
   };
 
   const togglePlayback = async () => {
-    if (!browser || !audioElement || !state.audioLoaded) return;
+    if (!browser || !state.audioLoaded) return;
 
-    createAudioContext();
-
-    if (!audioContext) return;
-    if (audioContext.state === 'suspended') {
-      await audioContext.resume();
-    }
-
-    if (!audioElement) return;
-    if (audioElement.paused) {
-      await audioElement.play();
-      state.isPlaying = true;
-      if (fadeId) cancelAnimationFrame(fadeId);
-      if (animationId) cancelAnimationFrame(animationId);
-      draw();
-    } else {
-      audioElement.pause();
-      state.isPlaying = false;
-      if (animationId) cancelAnimationFrame(animationId);
-      fadeToZero();
-    }
-  };
-
-  const clearCanvas = () => {
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  };
-
-  const fadeToZero = () => {
-    const canvasEl = canvas;
-    if (!canvasEl || !visualData.length) return;
-    if (fadeId) cancelAnimationFrame(fadeId);
-
-    const ctx = canvasEl.getContext('2d');
-    if (!ctx) return;
-    const bufferLength = visualData.length;
-    const values = new Uint8Array(visualData);
-
-    const renderFade = () => {
-      fadeId = requestAnimationFrame(renderFade);
-      let done = true;
-
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
-
-      const centerX = canvasEl.width / 2;
-      const centerY = canvasEl.height / 2;
-      const radius = 100;
-
-      for (let i = 0; i < bufferLength; i++) {
-        values[i] = Math.max(0, values[i] - 8);
-        if (values[i] > 0) done = false;
-
-        const barHeight = (values[i] / 255) * 100;
-        const angle = (i / bufferLength) * Math.PI * 2;
-
-        const xStart = centerX + Math.cos(angle) * radius;
-        const yStart = centerY + Math.sin(angle) * radius;
-        const xEnd = centerX + Math.cos(angle) * (radius + barHeight);
-        const yEnd = centerY + Math.sin(angle) * (radius + barHeight);
-
-        ctx.strokeStyle = `hsl(${(i / bufferLength) * 360}, 100%, 50%)`;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(xStart, yStart);
-        ctx.lineTo(xEnd, yEnd);
-        ctx.stroke();
-      }
-
-      if (done) {
-        cancelAnimationFrame(fadeId);
-        fadeId = undefined;
-      }
-    };
-
-    renderFade();
-  };
-
-  const draw = () => {
-    const canvasEl = canvas;
-    const analyserNode = analyser;
-    if (!canvasEl || !analyserNode) return;
-
-    const ctx = canvasEl.getContext('2d');
-    if (!ctx) return;
-    const bufferLength = analyserNode.frequencyBinCount;
-    const dataArray = new Uint8Array(bufferLength);
-
-    const render = () => {
-      animationId = requestAnimationFrame(render);
-      analyserNode.getByteFrequencyData(dataArray);
-
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
-
-      const centerX = canvasEl.width / 2;
-      const centerY = canvasEl.height / 2;
-      const radius = 100;
-
-      visualData = new Uint8Array(dataArray);
-      for (let i = 0; i < bufferLength; i++) {
-        const value = dataArray[i];
-        const barHeight = (value / 255) * 100;
-        const angle = (i / bufferLength) * Math.PI * 2;
-
-        const xStart = centerX + Math.cos(angle) * radius;
-        const yStart = centerY + Math.sin(angle) * radius;
-        const xEnd = centerX + Math.cos(angle) * (radius + barHeight);
-        const yEnd = centerY + Math.sin(angle) * (radius + barHeight);
-
-        ctx.strokeStyle = `hsl(${(i / bufferLength) * 360}, 100%, 50%)`;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(xStart, yStart);
-        ctx.lineTo(xEnd, yEnd);
-        ctx.stroke();
-      }
-    };
-
-    render();
+    const isPlaying = await visualizer.togglePlayback();
+    state.isPlaying = isPlaying;
   };
 
   onDestroy(() => {
     if (!browser) return;
-    if (animationId) cancelAnimationFrame(animationId);
-    if (audioElement && !audioElement.paused) {
-      audioElement.pause();
-    }
-    audioContext?.close();
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-    }
+    visualizer.destroy();
   });
 </script>
 
@@ -233,6 +66,6 @@
     bind:this={canvas}
     width="600"
     height="600"
-    class="rounded-lg shadow-2xl bg-gray-900"
+    class="rounded-lg shadow-2xl"
   ></canvas>
 </main>
