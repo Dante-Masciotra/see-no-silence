@@ -1,10 +1,11 @@
 <script lang="ts">
   import { browser } from '$app/environment';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { AudioVisualizer } from '$lib/audio-visualizer';
 
   let canvas: HTMLCanvasElement | null = null;
-  const visualizer = new AudioVisualizer();
+  let visualizer: AudioVisualizer | null = null;
+
   const state = $state({
     isPlaying: false,
     audioLoaded: false,
@@ -14,67 +15,89 @@
     barCount: 128,
   });
 
-  visualizer.onEnded = () => {
-    state.isPlaying = false;
-  };
+  // =====================
+  // Setup
+  // =====================
 
-  visualizer.onAnglesChanged = (startAngle: number, endAngle: number) => {
-    state.startAngle = startAngle;
-    state.endAngle = endAngle;
-  };
+  onMount(() => {
+    if (!canvas) return;
 
-  const updateBarCount = () => {
-    visualizer.setBarCount(state.barCount);
-    if (state.editMode) {
-      visualizer.updateEditMode(state.startAngle, state.endAngle);
-    }
-  };
+    visualizer = new AudioVisualizer(canvas);
 
-  $effect(() => {
-    visualizer.setCanvas(canvas);
+    // sync editor → state
+    visualizer.editor.onChange = (start, end) => {
+      state.startAngle = start;
+      state.endAngle = end;
+    };
   });
 
+  // keep editor in sync with state + mode
+  $effect(() => {
+    if (!visualizer) return;
+
+    visualizer.editor.setAngles(state.startAngle, state.endAngle);
+
+    visualizer.editor.onChange = state.editMode
+      ? (start, end) => {
+          state.startAngle = start;
+          state.endAngle = end;
+        }
+      : undefined;
+  });
+
+  // =====================
+  // File Upload
+  // =====================
+
   const handleFileUpload = async (event: Event) => {
-    const input = event.target as HTMLInputElement | null;
-    const file = input?.files?.[0];
-    if (!file) return;
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file || !visualizer) return;
 
-    if (state.editMode) {
-      state.editMode = false;
-      visualizer.stopEditMode();
-      visualizer.clearCanvas();
-    }
+    await visualizer.load(file);
 
-    await visualizer.loadFile(file);
     state.audioLoaded = true;
     state.isPlaying = false;
   };
 
+  // =====================
+  // Playback
+  // =====================
+
   const togglePlayback = async () => {
-    if (!browser || !state.audioLoaded || state.editMode) return;
+    if (!browser || !visualizer || !state.audioLoaded || state.editMode) return;
 
     const isPlaying = await visualizer.togglePlayback();
     state.isPlaying = isPlaying;
   };
 
+  // =====================
+  // Edit Mode
+  // =====================
+
   const toggleEditMode = () => {
+    if (!visualizer) return;
+
     state.editMode = !state.editMode;
 
     if (state.editMode) {
+      // stop playback when entering edit mode
       if (state.isPlaying) {
-        visualizer.stopPlayback();
+        visualizer.engine.pause();
         state.isPlaying = false;
       }
-      visualizer.startEditMode(state.startAngle, state.endAngle);
-    } else {
-      visualizer.stopEditMode();
-      visualizer.clearCanvas();
+
+      // clear for clean editing view
+      visualizer.renderer.clear();
     }
   };
 
+  // =====================
+  // Cleanup
+  // =====================
+
   onDestroy(() => {
-    if (!browser) return;
-    visualizer.destroy();
+    visualizer?.destroy();
   });
 </script>
 
@@ -112,12 +135,18 @@
       <div class="mb-4 flex flex-wrap gap-4">
         <div class="flex flex-col gap-2">
           <label class="font-semibold">Start angle (white dot)</label>
-          <span class="text-lg font-bold text-white">{Math.round(state.startAngle)}°</span>
+          <span class="text-lg font-bold text-white">
+            {Math.round(state.startAngle)}°
+          </span>
         </div>
+
         <div class="flex flex-col gap-2">
           <label class="font-semibold">End angle (cyan dot)</label>
-          <span class="text-lg font-bold text-cyan-400">{Math.round(state.endAngle)}°</span>
+          <span class="text-lg font-bold text-cyan-400">
+            {Math.round(state.endAngle)}°
+          </span>
         </div>
+
         <div class="flex flex-col gap-2">
           <label class="font-semibold" for="barCount">Bar count</label>
           <input
@@ -127,13 +156,15 @@
             max="128"
             step="1"
             bind:value={state.barCount}
-            oninput={updateBarCount}
             class="w-72"
           />
           <span>{state.barCount} bars</span>
         </div>
       </div>
-      <p class="text-gray-400">Drag the white and cyan dots on the canvas to adjust the start/end positions for your canvas layout.</p>
+
+      <p class="text-gray-400">
+        Drag the white and cyan dots on the canvas to adjust the start/end positions.
+      </p>
     </div>
   {/if}
 
@@ -141,10 +172,6 @@
     bind:this={canvas}
     width="600"
     height="600"
-    onmousedown={(e) => visualizer.handleCanvasMouseDown(e)}
-    onmousemove={(e) => visualizer.handleCanvasMouseMove(e)}
-    onmouseup={() => visualizer.handleCanvasMouseUp()}
-    onmouseleave={() => visualizer.handleCanvasMouseUp()}
     class="rounded-lg shadow-2xl {state.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
   ></canvas>
 </main>
