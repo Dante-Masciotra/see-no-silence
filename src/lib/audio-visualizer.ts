@@ -358,7 +358,7 @@ export class AudioVisualizer {
       // Enhanced color with saturation variation based on amplitude
       const hue = (i / bufferLength) * 360;
       const saturation = 50 + amplitude * 50; // Vary saturation from 50% to 100%
-      ctx.fillStyle = `hsl(${hue} 100%, 50%)`;
+      ctx.fillStyle = `hsl(${hue} ${saturation}%, 50%)`;
       
       // Draw rounded rectangle bar along the local x-axis
       ctx.beginPath();
