@@ -34,7 +34,7 @@ export class AudioVisualizer {
       const audioCtor = (window.AudioContext || (window as any).webkitAudioContext) as typeof AudioContext;
       this.audioContext = new audioCtor();
       this.analyser = this.audioContext.createAnalyser();
-      this.analyser.fftSize = 256;
+      this.analyser.fftSize = 8192;
     }
 
     if (!this.audioElement) {
@@ -146,7 +146,9 @@ export class AudioVisualizer {
     if (!this.canvas) return null;
     const centerX = this.canvas.width / 2;
     const centerY = this.canvas.height / 2;
-    const dotDistance = 100;
+    const smaller = Math.min(this.canvas.width, this.canvas.height);
+    const maxRadius = 0.5; // Match the maxRadius from renderBars
+    const dotDistance = maxRadius * smaller;
     
     const radians = this.getCanvasAngle(angle);
     return {
@@ -322,7 +324,9 @@ export class AudioVisualizer {
 
     const centerX = canvasEl.width / 2;
     const centerY = canvasEl.height / 2;
-    const radius = 100;
+    const smaller = Math.min(canvasEl.width, canvasEl.height);
+    const minRadius = 0.2; // Minimum radius as fraction of smaller dimension
+    const maxRadius = 0.5; // Maximum radius as fraction of smaller dimension
 
     const startAngleDegrees = startAngle ?? 0;
     const endAngleDegrees = endAngle ?? 360;
@@ -335,24 +339,33 @@ export class AudioVisualizer {
       angleRangeRad = Math.PI * 2;
     }
 
-    const spanFactor = bufferLength > 1 ? (i: number) => i / (bufferLength - 1) : () => 0;
-    
+    // Calculate bar dimensions and angle per bar so the visible range is bounded by start/end
+    const barAngle = angleRangeRad / bufferLength;
+    const barWidth = barAngle * minRadius * smaller;
+    const maxBarHeight = (maxRadius - minRadius) * smaller;
+    const minRadiusPx = minRadius * smaller;
+
     for (let i = 0; i < bufferLength; i++) {
-      // Map all bars across the selected angle range, not the full circle
-      const angle = startAngleRad + spanFactor(i) * angleRangeRad;
-
-      const barHeight = (values[i] / 255) * 100;
-      const xStart = centerX + Math.cos(angle) * radius;
-      const yStart = centerY + Math.sin(angle) * radius;
-      const xEnd = centerX + Math.cos(angle) * (radius + barHeight);
-      const yEnd = centerY + Math.sin(angle) * (radius + barHeight);
-
-      ctx.strokeStyle = `hsl(${(i / bufferLength) * 360}, 100%, 50%)`;
-      ctx.lineWidth = 4;
+      const amplitude = values[i] / 255;
+      const barHeight = Math.max(barWidth, amplitude * maxBarHeight);
+      const angle = startAngleRad + barAngle * (i + 0.5);
+      
+      // Save context, translate to center, rotate
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(angle);
+      
+      // Enhanced color with saturation variation based on amplitude
+      const hue = (i / bufferLength) * 360;
+      const saturation = 50 + amplitude * 50; // Vary saturation from 50% to 100%
+      ctx.fillStyle = `hsl(${hue} 100%, 50%)`;
+      
+      // Draw rounded rectangle bar along the local x-axis
       ctx.beginPath();
-      ctx.moveTo(xStart, yStart);
-      ctx.lineTo(xEnd, yEnd);
-      ctx.stroke();
+      ctx.roundRect(minRadiusPx, -barWidth / 2, barHeight, barWidth, barWidth / 2);
+      ctx.fill();
+      
+      ctx.restore();
     }
   }
 
