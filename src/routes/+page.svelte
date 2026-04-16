@@ -34,6 +34,20 @@
     visualizer.setCanvas(canvas);
   });
 
+  const resizeCanvas = () => {
+    if (!canvas) return;
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    visualizer.handleCanvasResize?.(window.innerWidth, window.innerHeight);
+  };
+
+  $effect(() => {
+    if (!browser) return;
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+    return () => window.removeEventListener('resize', resizeCanvas);
+  });
+
   const handleFileUpload = async (event: Event) => {
     const input = event.target as HTMLInputElement | null;
     const file = input?.files?.[0];
@@ -90,10 +104,11 @@
   };
 </script>
 
-<main class="flex flex-col items-center justify-center min-h-screen bg-black text-white p-4">
-  <h1 class="text-2xl font-bold mb-6">See No Silence</h1>
+<main class="fixed inset-0 flex flex-col bg-black text-white overflow-hidden">
+  <div class="flex-none flex flex-col items-center p-4 gap-4">
+    <h1 class="text-2xl font-bold">See No Silence</h1>
 
-  <div class="mb-8 flex w-full flex-col gap-4 sm:flex-row sm:items-center">
+  <div class="flex-none flex w-full flex-col gap-4 sm:flex-row sm:items-center sm:justify-center px-4">
     <input
       type="file"
       accept="audio/*"
@@ -120,7 +135,7 @@
   </div>
 
   {#if state.editMode}
-    <div class="mb-8 w-full rounded-2xl border border-gray-700 bg-gray-900/80 p-4 text-sm text-gray-200 shadow-xl">
+    <div class="flex-none w-full px-4 rounded-2xl border border-gray-700 bg-gray-900/80 p-4 text-sm text-gray-200 shadow-xl">
       <div class="mb-4 flex flex-wrap gap-4">
         <div class="flex flex-col gap-2">
           <label class="font-semibold" for="startAngle">Start angle (white dot)</label>
@@ -168,12 +183,10 @@
 
   <canvas
     bind:this={canvas}
-    width="600"
-    height="600"
     onmousedown={(e) => visualizer.handleCanvasMouseDown(e)}
     onmousemove={(e) => visualizer.handleCanvasMouseMove(e)}
     onmouseup={() => visualizer.handleCanvasMouseUp()}
     onmouseleave={() => visualizer.handleCanvasMouseUp()}
-    class="rounded-lg shadow-2xl {state.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
+    class="flex-1 w-full {state.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
   ></canvas>
 </main>

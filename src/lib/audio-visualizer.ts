@@ -73,7 +73,8 @@ export class AudioVisualizer {
     }
 
     this.cancelFrame(this.animationId);
-    this.visualization.fadeToZero(this.audioEngine.visualData, this.visualization.editStartAngle, this.visualization.editEndAngle);
+    const displayValues = this.audioEngine.getDisplayValues(this.audioEngine.visualData, this.audioEngine.getBarCount());
+    this.visualization.fadeToZero(displayValues, this.visualization.editStartAngle, this.visualization.editEndAngle);
     return false;
   }
 
