@@ -173,8 +173,17 @@ export class CircularBarVisualization {
     const maxBarHeight = (maxRadius - minRadius) * smaller;
     const minRadiusPx = minRadius * smaller;
 
+    // Find the maximum value for normalization
+    let maxValue = 0;
     for (let i = 0; i < bufferLength; i++) {
-      const amplitude = values[i] / 255;
+      if (values[i] > maxValue) {
+        maxValue = values[i];
+      }
+    }
+
+    for (let i = 0; i < bufferLength; i++) {
+      // Normalize amplitude relative to the maximum value in this frame
+      const amplitude = maxValue > 0 ? values[i] / maxValue : 0;
       const barHeight = Math.max(barWidth, amplitude * maxBarHeight);
       const angle = startAngleRad + barAngle * (i + 0.5);
 
