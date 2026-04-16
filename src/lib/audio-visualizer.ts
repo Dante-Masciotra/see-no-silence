@@ -8,6 +8,7 @@ export class AudioVisualizer {
 
   onEnded?: () => void;
   onAnglesChanged?: (startAngle: number, endAngle: number) => void;
+  onCircleChanged?: (centerX: number, centerY: number, circleSize: number) => void;
 
   constructor() {
     this.audioEngine.onEnded = () => {
@@ -16,6 +17,9 @@ export class AudioVisualizer {
 
     this.visualization.onAnglesChanged = (startAngle, endAngle) => {
       this.onAnglesChanged?.(startAngle, endAngle);
+    };
+    this.visualization.onCircleChanged = (centerX, centerY, circleSize) => {
+      this.onCircleChanged?.(centerX, centerY, circleSize);
     };
   }
 
@@ -26,6 +30,14 @@ export class AudioVisualizer {
   setBarCount(count: number) {
     this.audioEngine.setBarCount(count);
     this.visualization.setBarCount(count);
+  }
+
+  setCircleSize(size: number) {
+    this.visualization.setCircleSize(size);
+  }
+
+  setCirclePosition(x: number, y: number) {
+    this.visualization.setCirclePosition(x, y);
   }
 
   startEditMode(startAngle: number, endAngle: number) {

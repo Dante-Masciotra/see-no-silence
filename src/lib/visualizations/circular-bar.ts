@@ -4,7 +4,11 @@ export class CircularBarVisualization {
   canvas: HTMLCanvasElement | null = null;
   private editor = new VisualizationEditor();
   barCount = 128;
+  circleSize = 0.5;
+  centerX = 0.5;
+  centerY = 0.5;
   onAnglesChanged?: (startAngle: number, endAngle: number) => void;
+  onCircleChanged?: (centerX: number, centerY: number, circleSize: number) => void;
   animationId?: number;
   fadeId?: number;
 
@@ -12,6 +16,14 @@ export class CircularBarVisualization {
     this.editor.onAnglesChanged = (startAngle, endAngle) => {
       this.onAnglesChanged?.(startAngle, endAngle);
     };
+    this.editor.onCircleChanged = (centerX, centerY, circleSize) => {
+      this.centerX = centerX;
+      this.centerY = centerY;
+      this.circleSize = circleSize;
+      this.onCircleChanged?.(centerX, centerY, circleSize);
+    };
+    this.editor.setCircleSize(this.circleSize);
+    this.editor.setCirclePosition(this.centerX, this.centerY);
   }
 
   setCanvas(canvas: HTMLCanvasElement | null) {
@@ -22,6 +34,17 @@ export class CircularBarVisualization {
   setBarCount(count: number) {
     this.barCount = Math.max(1, Math.round(count));
     this.editor.setBarCount(this.barCount);
+  }
+
+  setCircleSize(size: number) {
+    this.circleSize = Math.max(0.1, Math.min(0.8, size));
+    this.editor.setCircleSize(this.circleSize);
+  }
+
+  setCirclePosition(x: number, y: number) {
+    this.centerX = Math.max(0, Math.min(1, x));
+    this.centerY = Math.max(0, Math.min(1, y));
+    this.editor.setCirclePosition(this.centerX, this.centerY);
   }
 
   startEditMode(startAngle: number, endAngle: number) {
@@ -101,8 +124,6 @@ export class CircularBarVisualization {
   }
 
   private renderDots(ctx: CanvasRenderingContext2D) {
-    if (!this.canvas) return;
-
     const startPos = this.getDotPosition(this.editStartAngle);
     if (startPos) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
@@ -131,17 +152,24 @@ export class CircularBarVisualization {
   }
 
   private getDotPosition(angle: number): { x: number; y: number } | null {
-    if (!this.canvas) return null;
-    const centerX = this.canvas.width / 2;
-    const centerY = this.canvas.height / 2;
-    const smaller = Math.min(this.canvas.width, this.canvas.height);
-    const maxRadius = 0.5;
-    const dotDistance = maxRadius * smaller;
+    const center = this.getCanvasCenter();
+    if (!center) return null;
 
+    const maxRadius = this.circleSize;
+    const dotDistance = maxRadius * center.smaller;
     const radians = this.getCanvasAngle(angle);
     return {
-      x: centerX + Math.cos(radians) * dotDistance,
-      y: centerY + Math.sin(radians) * dotDistance,
+      x: center.x + Math.cos(radians) * dotDistance,
+      y: center.y + Math.sin(radians) * dotDistance,
+    };
+  }
+
+  private getCanvasCenter(): { x: number; y: number; smaller: number } | null {
+    if (!this.canvas) return null;
+    return {
+      x: this.canvas.width * this.centerX,
+      y: this.canvas.height * this.centerY,
+      smaller: Math.min(this.canvas.width, this.canvas.height),
     };
   }
 
@@ -150,14 +178,11 @@ export class CircularBarVisualization {
   }
 
   private renderBars(ctx: CanvasRenderingContext2D, values: Uint8Array, startAngle: number, endAngle: number) {
-    const canvasEl = this.canvas;
-    if (!canvasEl) return;
+    const center = this.getCanvasCenter();
+    if (!center) return;
 
-    const centerX = canvasEl.width / 2;
-    const centerY = canvasEl.height / 2;
-    const smaller = Math.min(canvasEl.width, canvasEl.height);
-    const minRadius = 0.2;
-    const maxRadius = 0.5;
+    const minRadius = Math.max(0.05, this.circleSize - 0.3);
+    const maxRadius = this.circleSize;
 
     const startAngleRad = this.getCanvasAngle(startAngle);
     const endAngleRad = this.getCanvasAngle(endAngle);
@@ -169,9 +194,9 @@ export class CircularBarVisualization {
 
     const bufferLength = values.length;
     const barAngle = angleRangeRad / bufferLength;
-    const barWidth = barAngle * minRadius * smaller;
-    const maxBarHeight = (maxRadius - minRadius) * smaller;
-    const minRadiusPx = minRadius * smaller;
+    const barWidth = barAngle * minRadius * center.smaller;
+    const maxBarHeight = (maxRadius - minRadius) * center.smaller;
+    const minRadiusPx = minRadius * center.smaller;
 
     // Find the maximum value for normalization
     let maxValue = 0;
@@ -188,7 +213,7 @@ export class CircularBarVisualization {
       const angle = startAngleRad + barAngle * (i + 0.5);
 
       ctx.save();
-      ctx.translate(centerX, centerY);
+      ctx.translate(center.x, center.y);
       ctx.rotate(angle);
 
       const hue = (i / bufferLength) * 360;
