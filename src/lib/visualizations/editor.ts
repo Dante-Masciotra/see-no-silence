@@ -1,279 +1,293 @@
 type RenderBarsCallback = (
-  ctx: CanvasRenderingContext2D,
-  values: Uint8Array,
-  startAngle: number,
-  endAngle: number
+	ctx: CanvasRenderingContext2D,
+	values: Uint8Array,
+	startAngle: number,
+	endAngle: number
 ) => void;
 
 export class VisualizationEditor {
-  canvas: HTMLCanvasElement | null = null;
-  animationId?: number;
-  fadeId?: number;
-  editId?: number;
-  editValues = new Uint8Array(0);
-  editStartAngle = 0;
-  editEndAngle = 360;
-  barCount = 128;
-  onAnglesChanged?: (startAngle: number, endAngle: number) => void;
+	canvas: HTMLCanvasElement | null = null;
+	animationId?: number;
+	fadeId?: number;
+	editId?: number;
+	editValues = new Uint8Array(0);
+	editStartAngle = 0;
+	editEndAngle = 360;
+	barCount = 128;
+	onAnglesChanged?: (startAngle: number, endAngle: number) => void;
 
-  private draggingDot: 'start' | 'end' | null = null;
-  private dotRadius = 12;
-  private dragStartAngle = 0;
-  private dragStartMouseAngle = 0;
-  private renderBarsCallback?: RenderBarsCallback;
+	private draggingDot: 'start' | 'end' | null = null;
+	private dotRadius = 12;
+	private dragStartAngle = 0;
+	private dragStartMouseAngle = 0;
+	private renderBarsCallback?: RenderBarsCallback;
 
-  setCanvas(canvas: HTMLCanvasElement | null) {
-    this.canvas = canvas;
-  }
+	setCanvas(canvas: HTMLCanvasElement | null) {
+		this.canvas = canvas;
+	}
 
-  setBarCount(count: number) {
-    this.barCount = Math.max(1, Math.round(count));
-    if (this.editValues.length !== this.barCount) {
-      this.editValues = new Uint8Array(this.barCount);
-    }
-  }
+	setBarCount(count: number) {
+		const newCount = Math.max(1, Math.round(count));
+		if (this.barCount === newCount) return;
 
-  startEditMode(
-    startAngle: number,
-    endAngle: number,
-    renderBars: RenderBarsCallback
-  ) {
-    this.stopEditMode();
-    this.renderBarsCallback = renderBars;
-    this.clearCanvas();
-    const bufferLength = this.barCount;
-    this.editValues = new Uint8Array(bufferLength);
-    this.editStartAngle = startAngle;
-    this.editEndAngle = endAngle;
-    this.renderEdit();
-  }
+		const oldValues = this.editValues;
+		this.barCount = newCount;
+		this.editValues = new Uint8Array(this.barCount);
 
-  updateEditMode(startAngle: number, endAngle: number) {
-    this.editStartAngle = startAngle;
-    this.editEndAngle = endAngle;
-    if (this.editId === undefined) {
-      this.renderEdit();
-    }
-  }
+		// Copy existing values and set new bars to maximum height (255)
+		for (let i = 0; i < this.barCount; i++) {
+			if (i < oldValues.length) {
+				this.editValues[i] = oldValues[i];
+			} else {
+				this.editValues[i] = 255; // New bars start at maximum height
+			}
+		}
+	}
 
-  stopEditMode() {
-    this.cancelFrame(this.editId);
-    this.editId = undefined;
-    this.draggingDot = null;
-  }
+	startEditMode(startAngle: number, endAngle: number, renderBars: RenderBarsCallback) {
+		this.stopEditMode();
+		this.renderBarsCallback = renderBars;
+		this.clearCanvas();
+		const bufferLength = this.barCount;
+		this.editValues = new Uint8Array(bufferLength);
+		this.editStartAngle = startAngle;
+		this.editEndAngle = endAngle;
+		this.renderEdit();
+	}
 
-  handleCanvasMouseDown(event: MouseEvent) {
-    if (!this.canvas) return;
+	updateEditMode(startAngle: number, endAngle: number) {
+		this.editStartAngle = startAngle;
+		this.editEndAngle = endAngle;
+		if (this.editId === undefined) {
+			this.renderEdit();
+		}
+	}
 
-    const rect = this.canvas.getBoundingClientRect();
-    const canvasX = event.clientX - rect.left;
-    const canvasY = event.clientY - rect.top;
+	stopEditMode() {
+		this.cancelFrame(this.editId);
+		this.editId = undefined;
+		this.draggingDot = null;
+	}
 
-    if (this.isDotHit(canvasX, canvasY, this.editStartAngle)) {
-      this.draggingDot = 'start';
-      this.dragStartAngle = this.editStartAngle;
-      this.dragStartMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
-      if (this.editId === undefined) {
-        this.renderEdit();
-      }
-    } else if (this.isDotHit(canvasX, canvasY, this.editEndAngle)) {
-      this.draggingDot = 'end';
-      this.dragStartAngle = this.editEndAngle;
-      this.dragStartMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
-      if (this.editId === undefined) {
-        this.renderEdit();
-      }
-    }
-  }
+	handleCanvasMouseDown(event: MouseEvent) {
+		if (!this.canvas) return;
 
-  handleCanvasMouseMove(event: MouseEvent) {
-    if (!this.canvas || !this.draggingDot) return;
+		const rect = this.canvas.getBoundingClientRect();
+		const canvasX = event.clientX - rect.left;
+		const canvasY = event.clientY - rect.top;
 
-    const rect = this.canvas.getBoundingClientRect();
-    const canvasX = event.clientX - rect.left;
-    const canvasY = event.clientY - rect.top;
+		if (this.isDotHit(canvasX, canvasY, this.editStartAngle)) {
+			this.draggingDot = 'start';
+			this.dragStartAngle = this.editStartAngle;
+			this.dragStartMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
+			if (this.editId === undefined) {
+				this.renderEdit();
+			}
+		} else if (this.isDotHit(canvasX, canvasY, this.editEndAngle)) {
+			this.draggingDot = 'end';
+			this.dragStartAngle = this.editEndAngle;
+			this.dragStartMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
+			if (this.editId === undefined) {
+				this.renderEdit();
+			}
+		}
+	}
 
-    const currentMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
-    let angleDelta = currentMouseAngle - this.dragStartMouseAngle;
-    angleDelta = this.normalizeAngleDelta(angleDelta);
-    const newAngle = (this.dragStartAngle + angleDelta + 360) % 360;
+	handleCanvasMouseMove(event: MouseEvent) {
+		if (!this.canvas || !this.draggingDot) return;
 
-    if (this.draggingDot === 'start') {
-      this.editStartAngle = newAngle;
-    } else {
-      this.editEndAngle = newAngle;
-    }
+		const rect = this.canvas.getBoundingClientRect();
+		const canvasX = event.clientX - rect.left;
+		const canvasY = event.clientY - rect.top;
 
-    this.onAnglesChanged?.(this.editStartAngle, this.editEndAngle);
-  }
+		const currentMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
+		let angleDelta = currentMouseAngle - this.dragStartMouseAngle;
+		angleDelta = this.normalizeAngleDelta(angleDelta);
+		const newAngle = (this.dragStartAngle + angleDelta + 360) % 360;
 
-  handleCanvasMouseUp() {
-    this.draggingDot = null;
-  }
+		if (this.draggingDot === 'start') {
+			this.editStartAngle = newAngle;
+		} else {
+			this.editEndAngle = newAngle;
+		}
 
-  fadeToZero(
-    values: Uint8Array,
-    renderBars: RenderBarsCallback,
-    startAngle: number,
-    endAngle: number
-  ) {
-    const ctx = this.getCanvasContext();
-    if (!ctx || !values.length) return;
-    this.cancelFrame(this.fadeId);
+		this.onAnglesChanged?.(this.editStartAngle, this.editEndAngle);
+	}
 
-    const bufferLength = values.length;
-    const fadingValues = new Uint8Array(values);
+	handleCanvasMouseUp() {
+		this.draggingDot = null;
+	}
 
-    const renderFade = () => {
-      this.fadeId = requestAnimationFrame(renderFade);
-      let done = true;
+	fadeToZero(
+		values: Uint8Array,
+		renderBars: RenderBarsCallback,
+		startAngle: number,
+		endAngle: number
+	) {
+		const ctx = this.getCanvasContext();
+		if (!ctx || !values.length) return;
+		this.cancelFrame(this.fadeId);
 
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
+		const bufferLength = values.length;
+		const fadingValues = new Uint8Array(values);
 
-      for (let i = 0; i < bufferLength; i++) {
-        fadingValues[i] = Math.max(0, fadingValues[i] - 8);
-        if (fadingValues[i] > 0) done = false;
-      }
+		const renderFade = () => {
+			this.fadeId = requestAnimationFrame(renderFade);
+			let done = true;
 
-      renderBars(ctx, fadingValues, startAngle, endAngle);
+			ctx.fillStyle = '#000';
+			ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
 
-      if (done) {
-        this.cancelFrame(this.fadeId);
-        this.fadeId = undefined;
-      }
-    };
+			for (let i = 0; i < bufferLength; i++) {
+				fadingValues[i] = Math.max(0, fadingValues[i] - 8);
+				if (fadingValues[i] > 0) done = false;
+			}
 
-    renderFade();
-  }
+			renderBars(ctx, fadingValues, startAngle, endAngle);
 
-  private clearCanvas() {
-    const canvasEl = this.canvas;
-    if (!canvasEl) return;
+			if (done) {
+				this.cancelFrame(this.fadeId);
+				this.fadeId = undefined;
+			}
+		};
 
-    const ctx = canvasEl.getContext('2d');
-    if (!ctx) return;
+		renderFade();
+	}
 
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
-  }
+	private clearCanvas() {
+		const canvasEl = this.canvas;
+		if (!canvasEl) return;
 
-  private cancelFrame(frameId: number | undefined) {
-    if (frameId !== undefined) {
-      cancelAnimationFrame(frameId);
-    }
-  }
+		const ctx = canvasEl.getContext('2d');
+		if (!ctx) return;
 
-  private renderEdit() {
-    const ctx = this.getCanvasContext();
-    if (!ctx || !this.renderBarsCallback) return;
+		ctx.fillStyle = '#000';
+		ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
+	}
 
-    const bufferLength = this.barCount;
-    if (this.editValues.length !== bufferLength) {
-      this.editValues = new Uint8Array(bufferLength);
-    }
+	private cancelFrame(frameId: number | undefined) {
+		if (frameId !== undefined) {
+			cancelAnimationFrame(frameId);
+		}
+	}
 
-    const render = () => {
-      this.editId = requestAnimationFrame(render);
+	private renderEdit() {
+		const ctx = this.getCanvasContext();
+		if (!ctx || !this.renderBarsCallback) return;
 
-      for (let i = 0; i < bufferLength; i++) {
-        const currentValue = this.editValues[i];
-        if (currentValue < 255) {
-          this.editValues[i] = Math.min(255, currentValue + 12);
-        }
-      }
+		const bufferLength = this.barCount;
+		if (this.editValues.length !== bufferLength) {
+			const oldValues = this.editValues;
+			this.editValues = new Uint8Array(bufferLength);
+			// Copy existing values and set new bars to maximum height (255)
+			for (let i = 0; i < bufferLength; i++) {
+				if (i < oldValues.length) {
+					this.editValues[i] = oldValues[i];
+				} else {
+					this.editValues[i] = 255; // New bars start at maximum height
+				}
+			}
+		}
 
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
-      this.renderBarsCallback?.(ctx, this.editValues, this.editStartAngle, this.editEndAngle);
-      this.renderDots(ctx);
-    };
+		const render = () => {
+			this.editId = requestAnimationFrame(render);
 
-    render();
-  }
+			for (let i = 0; i < bufferLength; i++) {
+				const currentValue = this.editValues[i];
+				if (currentValue < 255) {
+					this.editValues[i] = Math.min(255, currentValue + 12);
+				}
+			}
 
-  private getCanvasContext(): CanvasRenderingContext2D | null {
-    const canvasEl = this.canvas;
-    if (!canvasEl) return null;
+			ctx.fillStyle = '#000';
+			ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
+			this.renderBarsCallback?.(ctx, this.editValues, this.editStartAngle, this.editEndAngle);
+			this.renderDots(ctx);
+		};
 
-    return canvasEl.getContext('2d');
-  }
+		render();
+	}
 
-  private getAngleFromPoint(canvasX: number, canvasY: number): number {
-    if (!this.canvas) return 0;
-    const centerX = this.canvas.width / 2;
-    const centerY = this.canvas.height / 2;
+	private getCanvasContext(): CanvasRenderingContext2D | null {
+		const canvasEl = this.canvas;
+		if (!canvasEl) return null;
 
-    const dx = canvasX - centerX;
-    const dy = canvasY - centerY;
+		return canvasEl.getContext('2d');
+	}
 
-    let angle = Math.atan2(dy, dx) * 180 / Math.PI;
-    angle = (angle + 90 + 360) % 360;
-    return angle;
-  }
+	private getAngleFromPoint(canvasX: number, canvasY: number): number {
+		if (!this.canvas) return 0;
+		const centerX = this.canvas.width / 2;
+		const centerY = this.canvas.height / 2;
 
-  private getCanvasAngle(angle: number): number {
-    return this.degToRad(angle - 90);
-  }
+		const dx = canvasX - centerX;
+		const dy = canvasY - centerY;
 
-  private getDotPosition(angle: number): { x: number; y: number } | null {
-    if (!this.canvas) return null;
-    const centerX = this.canvas.width / 2;
-    const centerY = this.canvas.height / 2;
-    const smaller = Math.min(this.canvas.width, this.canvas.height);
-    const maxRadius = 0.5;
-    const dotDistance = maxRadius * smaller;
+		let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+		angle = (angle + 90 + 360) % 360;
+		return angle;
+	}
 
-    const radians = this.getCanvasAngle(angle);
-    return {
-      x: centerX + Math.cos(radians) * dotDistance,
-      y: centerY + Math.sin(radians) * dotDistance,
-    };
-  }
+	private getCanvasAngle(angle: number): number {
+		return this.degToRad(angle - 90);
+	}
 
-  private normalizeAngleDelta(delta: number): number {
-    if (delta > 180) return delta - 360;
-    if (delta < -180) return delta + 360;
-    return delta;
-  }
+	private getDotPosition(angle: number): { x: number; y: number } | null {
+		if (!this.canvas) return null;
+		const centerX = this.canvas.width / 2;
+		const centerY = this.canvas.height / 2;
+		const smaller = Math.min(this.canvas.width, this.canvas.height);
+		const maxRadius = 0.5;
+		const dotDistance = maxRadius * smaller;
 
-  private isDotHit(canvasX: number, canvasY: number, angle: number): boolean {
-    const dotPos = this.getDotPosition(angle);
-    if (!dotPos) return false;
+		const radians = this.getCanvasAngle(angle);
+		return {
+			x: centerX + Math.cos(radians) * dotDistance,
+			y: centerY + Math.sin(radians) * dotDistance
+		};
+	}
 
-    const distance = Math.sqrt(
-      (canvasX - dotPos.x) ** 2 + (canvasY - dotPos.y) ** 2
-    );
-    return distance <= this.dotRadius;
-  }
+	private normalizeAngleDelta(delta: number): number {
+		if (delta > 180) return delta - 360;
+		if (delta < -180) return delta + 360;
+		return delta;
+	}
 
-  private renderDots(ctx: CanvasRenderingContext2D) {
-    if (!this.canvas) return;
+	private isDotHit(canvasX: number, canvasY: number, angle: number): boolean {
+		const dotPos = this.getDotPosition(angle);
+		if (!dotPos) return false;
 
-    const startPos = this.getDotPosition(this.editStartAngle);
-    if (startPos) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.beginPath();
-      ctx.arc(startPos.x, startPos.y, this.dotRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(100, 100, 100, 0.9)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
+		const distance = Math.sqrt((canvasX - dotPos.x) ** 2 + (canvasY - dotPos.y) ** 2);
+		return distance <= this.dotRadius;
+	}
 
-    const endPos = this.getDotPosition(this.editEndAngle);
-    if (endPos) {
-      ctx.fillStyle = 'rgba(0, 255, 255, 0.9)';
-      ctx.beginPath();
-      ctx.arc(endPos.x, endPos.y, this.dotRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(100, 100, 100, 0.9)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-  }
+	private renderDots(ctx: CanvasRenderingContext2D) {
+		if (!this.canvas) return;
 
-  private degToRad(degrees: number) {
-    return degrees * Math.PI / 180;
-  }
+		const startPos = this.getDotPosition(this.editStartAngle);
+		if (startPos) {
+			ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+			ctx.beginPath();
+			ctx.arc(startPos.x, startPos.y, this.dotRadius, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.strokeStyle = 'rgba(100, 100, 100, 0.9)';
+			ctx.lineWidth = 2;
+			ctx.stroke();
+		}
+
+		const endPos = this.getDotPosition(this.editEndAngle);
+		if (endPos) {
+			ctx.fillStyle = 'rgba(0, 255, 255, 0.9)';
+			ctx.beginPath();
+			ctx.arc(endPos.x, endPos.y, this.dotRadius, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.strokeStyle = 'rgba(100, 100, 100, 0.9)';
+			ctx.lineWidth = 2;
+			ctx.stroke();
+		}
+	}
+
+	private degToRad(degrees: number) {
+		return (degrees * Math.PI) / 180;
+	}
 }

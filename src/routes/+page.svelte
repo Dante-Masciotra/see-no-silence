@@ -23,12 +23,12 @@
     state.endAngle = endAngle;
   };
 
-  const updateBarCount = () => {
+  $effect(() => {
     visualizer.setBarCount(state.barCount);
     if (state.editMode) {
       visualizer.updateEditMode(state.startAngle, state.endAngle);
     }
-  };
+  });
 
   $effect(() => {
     visualizer.setCanvas(canvas);
@@ -76,6 +76,18 @@
     if (!browser) return;
     visualizer.destroy();
   });
+
+  const clampAngle = (angle: number): number => {
+    return Math.max(0, Math.min(360, angle));
+  };
+
+  const updateStartAngle = (value: number) => {
+    state.startAngle = clampAngle(value);
+  };
+
+  const updateEndAngle = (value: number) => {
+    state.endAngle = clampAngle(value);
+  };
 </script>
 
 <main class="flex flex-col items-center justify-center min-h-screen bg-black text-white p-4">
@@ -111,12 +123,30 @@
     <div class="mb-8 w-full rounded-2xl border border-gray-700 bg-gray-900/80 p-4 text-sm text-gray-200 shadow-xl">
       <div class="mb-4 flex flex-wrap gap-4">
         <div class="flex flex-col gap-2">
-          <label class="font-semibold">Start angle (white dot)</label>
-          <span class="text-lg font-bold text-white">{Math.round(state.startAngle)}°</span>
+          <label class="font-semibold" for="startAngle">Start angle (white dot)</label>
+          <input
+            id="startAngle"
+            type="number"
+            min="0"
+            max="360"
+            step="1"
+            value={Math.round(state.startAngle)}
+            oninput={(e) => updateStartAngle(parseInt(e.currentTarget.value) || 0)}
+            class="w-20 px-2 py-1 text-center bg-gray-800 border border-gray-600 rounded text-white"
+          />
         </div>
         <div class="flex flex-col gap-2">
-          <label class="font-semibold">End angle (cyan dot)</label>
-          <span class="text-lg font-bold text-cyan-400">{Math.round(state.endAngle)}°</span>
+          <label class="font-semibold" for="endAngle">End angle (cyan dot)</label>
+          <input
+            id="endAngle"
+            type="number"
+            min="0"
+            max="360"
+            step="1"
+            value={Math.round(state.endAngle)}
+            oninput={(e) => updateEndAngle(parseInt(e.currentTarget.value) || 0)}
+            class="w-20 px-2 py-1 text-center bg-gray-800 border border-gray-600 rounded text-cyan-400"
+          />
         </div>
         <div class="flex flex-col gap-2">
           <label class="font-semibold" for="barCount">Bar count</label>
@@ -127,7 +157,6 @@
             max="128"
             step="1"
             bind:value={state.barCount}
-            oninput={updateBarCount}
             class="w-72"
           />
           <span>{state.barCount} bars</span>
