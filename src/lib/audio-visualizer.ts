@@ -34,7 +34,7 @@ export class AudioVisualizer {
       const audioCtor = (window.AudioContext || (window as any).webkitAudioContext) as typeof AudioContext;
       this.audioContext = new audioCtor();
       this.analyser = this.audioContext.createAnalyser();
-      this.analyser.fftSize = 8192;
+      this.analyser.fftSize = 32768;
     }
 
     if (!this.audioElement) {
@@ -79,25 +79,31 @@ export class AudioVisualizer {
     return this.barCount;
   }
 
-  private getDisplayValues(values: Uint8Array, barCount: number): Uint8Array {
-    if (values.length === barCount) {
-      return values;
-    }
+ private getDisplayValues(values: Uint8Array, barCount: number): Uint8Array {
+  const result = new Uint8Array(barCount);
+  const nyquist = this.audioContext!.sampleRate / 2;
 
-    const result = new Uint8Array(barCount);
-    const sourceLength = values.length;
+  for (let i = 0; i < barCount; i++) {
+    // Log scale from 20 Hz → 20,000 Hz
+    const minFreq = 20;
+    const maxFreq = 20000;
 
-    if (barCount === 1) {
-      result[0] = values[0];
-      return result;
-    }
+    const logMin = Math.log10(minFreq);
+    const logMax = Math.log10(maxFreq);
 
-    for (let i = 0; i < barCount; i++) {
-      const sourceIndex = Math.round(i * (sourceLength - 1) / (barCount - 1));
-      result[i] = values[sourceIndex];
-    }
-    return result;
+    const t = i / (barCount - 1);
+    const freq = Math.pow(10, logMin + t * (logMax - logMin));
+
+    const index = Math.min(
+      values.length - 1,
+      Math.floor((freq / nyquist) * values.length)
+    );
+
+    result[i] = values[index];
   }
+
+  return result;
+}
 
   startEditMode(startAngle: number, endAngle: number) {
     this.stopEditMode();
@@ -144,7 +150,7 @@ export class AudioVisualizer {
 
   private getDotPosition(angle: number): { x: number; y: number } | null {
     if (!this.canvas) return null;
-    const centerX = this.canvas.width / 2;
+    const centerX = this.canvas.width / 2 ;
     const centerY = this.canvas.height / 2;
     const smaller = Math.min(this.canvas.width, this.canvas.height);
     const maxRadius = 0.5; // Match the maxRadius from renderBars
