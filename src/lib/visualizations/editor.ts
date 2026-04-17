@@ -16,11 +16,12 @@ export class VisualizationEditor {
 	barCount = 128;
 	circleCenterX = 0.5;
 	circleCenterY = 0.5;
-	circleRadius = 0.5;
+	outerCircleRadius = 0.5;
+	innerCircleRadius = 0.2;
 	onAnglesChanged?: (startAngle: number, endAngle: number) => void;
-	onCircleChanged?: (centerX: number, centerY: number, circleSize: number) => void;
+	onCircleChanged?: (centerX: number, centerY: number, outerRadius: number, innerRadius: number) => void;
 
-	private draggingDot: 'start' | 'end' | 'center' | 'resize' | null = null;
+	private draggingDot: 'start' | 'end' | 'center' | 'resizeOuter' | 'resizeInner' | null = null;
 	private dotRadius = 12;
 	private dragStartAngle = 0;
 	private dragStartMouseAngle = 0;
@@ -54,7 +55,11 @@ export class VisualizationEditor {
 	}
 
 	setCircleSize(size: number) {
-		this.circleRadius = Math.max(0.1, Math.min(0.8, size));
+		this.outerCircleRadius = Math.max(0.1, Math.min(0.8, size));
+	}
+
+	setInnerCircleSize(size: number) {
+		this.innerCircleRadius = Math.max(0.05, Math.min(this.outerCircleRadius - 0.05, size));
 	}
 
 	startEditMode(startAngle: number, endAngle: number, renderBars: RenderBarsCallback) {
@@ -73,10 +78,20 @@ export class VisualizationEditor {
 		return { x: center.x, y: center.y };
 	}
 
-	private getResizeHandlePosition(): { x: number; y: number } {
+	private getOuterResizeHandlePosition(): { x: number; y: number } {
 		const center = this.getCanvasCenter();
-		const handleDistance = this.circleRadius * center.smaller;
+		const handleDistance = this.outerCircleRadius * center.smaller;
 		const angle = -3 * Math.PI / 4; // top-left corner direction
+		return {
+			x: center.x + Math.cos(angle) * handleDistance,
+			y: center.y + Math.sin(angle) * handleDistance,
+		};
+	}
+
+	private getInnerResizeHandlePosition(): { x: number; y: number } {
+		const center = this.getCanvasCenter();
+		const handleDistance = this.innerCircleRadius * center.smaller;
+		const angle = -Math.PI / 4; // top-right corner direction
 		return {
 			x: center.x + Math.cos(angle) * handleDistance,
 			y: center.y + Math.sin(angle) * handleDistance,
@@ -119,8 +134,13 @@ export class VisualizationEditor {
 			if (this.editId === undefined) {
 				this.renderEdit();
 			}
-		} else if (this.isDotHit(canvasX, canvasY, this.getResizeHandlePosition())) {
-			this.draggingDot = 'resize';
+		} else if (this.isDotHit(canvasX, canvasY, this.getOuterResizeHandlePosition())) {
+			this.draggingDot = 'resizeOuter';
+			if (this.editId === undefined) {
+				this.renderEdit();
+			}
+		} else if (this.isDotHit(canvasX, canvasY, this.getInnerResizeHandlePosition())) {
+			this.draggingDot = 'resizeInner';
 			if (this.editId === undefined) {
 				this.renderEdit();
 			}
@@ -151,14 +171,21 @@ export class VisualizationEditor {
 		if (this.draggingDot === 'center') {
 			this.circleCenterX = Math.max(0, Math.min(1, canvasX / this.canvas.width));
 			this.circleCenterY = Math.max(0, Math.min(1, canvasY / this.canvas.height));
-			this.onCircleChanged?.(this.circleCenterX, this.circleCenterY, this.circleRadius);
-		} else if (this.draggingDot === 'resize') {
+			this.onCircleChanged?.(this.circleCenterX, this.circleCenterY, this.outerCircleRadius, this.innerCircleRadius);
+		} else if (this.draggingDot === 'resizeOuter') {
 			const center = this.getCanvasCenter();
 			const dx = canvasX - center.x;
 			const dy = canvasY - center.y;
 			const newRadius = Math.hypot(dx, dy) / center.smaller;
-			this.circleRadius = Math.max(0.1, Math.min(0.8, newRadius));
-			this.onCircleChanged?.(this.circleCenterX, this.circleCenterY, this.circleRadius);
+			this.outerCircleRadius = Math.max(this.innerCircleRadius + 0.05, Math.min(0.8, newRadius));
+			this.onCircleChanged?.(this.circleCenterX, this.circleCenterY, this.outerCircleRadius, this.innerCircleRadius);
+		} else if (this.draggingDot === 'resizeInner') {
+			const center = this.getCanvasCenter();
+			const dx = canvasX - center.x;
+			const dy = canvasY - center.y;
+			const newRadius = Math.hypot(dx, dy) / center.smaller;
+			this.innerCircleRadius = Math.max(0.05, Math.min(this.outerCircleRadius - 0.05, newRadius));
+			this.onCircleChanged?.(this.circleCenterX, this.circleCenterY, this.outerCircleRadius, this.innerCircleRadius);
 		} else {
 			const currentMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
 			let angleDelta = currentMouseAngle - this.dragStartMouseAngle;
@@ -295,7 +322,7 @@ export class VisualizationEditor {
 	private getDotPosition(angle: number): { x: number; y: number } | null {
 		const center = this.getCanvasCenter();
 		if (!this.canvas) return null;
-		const dotDistance = this.circleRadius * center.smaller;
+		const dotDistance = this.outerCircleRadius * center.smaller;
 
 		const radians = this.getCanvasAngle(angle);
 		return {
@@ -327,8 +354,11 @@ export class VisualizationEditor {
 		const centerHandle = this.getCenterHandlePosition();
 		this.renderHandle(ctx, centerHandle, 'rgba(255, 255, 255, 0.9)');
 
-		const resizeHandle = this.getResizeHandlePosition();
-		this.renderHandle(ctx, resizeHandle, 'rgba(255, 165, 0, 0.95)');
+const outerResizeHandle = this.getOuterResizeHandlePosition();
+	this.renderHandle(ctx, outerResizeHandle, 'rgba(255, 165, 0, 0.95)');
+
+	const innerResizeHandle = this.getInnerResizeHandlePosition();
+	this.renderHandle(ctx, innerResizeHandle, 'rgba(0, 255, 255, 0.9)');
 
 		const startPos = this.getDotPosition(this.editStartAngle);
 		if (startPos) {

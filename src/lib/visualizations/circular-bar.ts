@@ -4,11 +4,12 @@ export class CircularBarVisualization {
   canvas: HTMLCanvasElement | null = null;
   private editor = new VisualizationEditor();
   barCount = 128;
-  circleSize = 0.5;
+  outerCircleSize = 0.5;
+  innerCircleSize = 0.2;
   centerX = 0.5;
   centerY = 0.5;
   onAnglesChanged?: (startAngle: number, endAngle: number) => void;
-  onCircleChanged?: (centerX: number, centerY: number, circleSize: number) => void;
+  onCircleChanged?: (centerX: number, centerY: number, outerSize: number, innerSize: number) => void;
   animationId?: number;
   fadeId?: number;
 
@@ -16,13 +17,15 @@ export class CircularBarVisualization {
     this.editor.onAnglesChanged = (startAngle, endAngle) => {
       this.onAnglesChanged?.(startAngle, endAngle);
     };
-    this.editor.onCircleChanged = (centerX, centerY, circleSize) => {
+    this.editor.onCircleChanged = (centerX, centerY, outerSize, innerSize) => {
       this.centerX = centerX;
       this.centerY = centerY;
-      this.circleSize = circleSize;
-      this.onCircleChanged?.(centerX, centerY, circleSize);
+      this.outerCircleSize = outerSize;
+      this.innerCircleSize = innerSize;
+      this.onCircleChanged?.(centerX, centerY, outerSize, innerSize);
     };
-    this.editor.setCircleSize(this.circleSize);
+    this.editor.setCircleSize(this.outerCircleSize);
+    this.editor.setInnerCircleSize(this.innerCircleSize);
     this.editor.setCirclePosition(this.centerX, this.centerY);
   }
 
@@ -37,8 +40,13 @@ export class CircularBarVisualization {
   }
 
   setCircleSize(size: number) {
-    this.circleSize = Math.max(0.1, Math.min(0.8, size));
-    this.editor.setCircleSize(this.circleSize);
+    this.outerCircleSize = Math.max(0.1, Math.min(0.8, size));
+    this.editor.setCircleSize(this.outerCircleSize);
+  }
+
+  setInnerCircleSize(size: number) {
+    this.innerCircleSize = Math.max(0.05, Math.min(this.outerCircleSize - 0.05, size));
+    this.editor.setInnerCircleSize(this.innerCircleSize);
   }
 
   setCirclePosition(x: number, y: number) {
@@ -48,6 +56,11 @@ export class CircularBarVisualization {
   }
 
   startEditMode(startAngle: number, endAngle: number) {
+    // Sync visualization's current circle state into editor before entering edit mode
+    this.editor.setCirclePosition(this.centerX, this.centerY);
+    this.editor.setCircleSize(this.outerCircleSize);
+    this.editor.setInnerCircleSize(this.innerCircleSize);
+    
     this.editor.startEditMode(startAngle, endAngle, (ctx, values, currentStart, currentEnd) => {
       this.renderBars(ctx, values, currentStart, currentEnd);
       this.renderDots(ctx);
@@ -155,7 +168,7 @@ export class CircularBarVisualization {
     const center = this.getCanvasCenter();
     if (!center) return null;
 
-    const maxRadius = this.circleSize;
+    const maxRadius = this.outerCircleSize;
     const dotDistance = maxRadius * center.smaller;
     const radians = this.getCanvasAngle(angle);
     return {
@@ -181,8 +194,8 @@ export class CircularBarVisualization {
     const center = this.getCanvasCenter();
     if (!center) return;
 
-    const minRadius = Math.max(0.05, this.circleSize - 0.3);
-    const maxRadius = this.circleSize;
+    const minRadius = Math.max(0.05, Math.min(this.innerCircleSize, this.outerCircleSize - 0.05));
+    const maxRadius = Math.max(this.innerCircleSize + 0.05, this.outerCircleSize);
 
     const startAngleRad = this.getCanvasAngle(startAngle);
     const endAngleRad = this.getCanvasAngle(endAngle);

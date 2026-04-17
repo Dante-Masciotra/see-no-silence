@@ -8,7 +8,7 @@ export class AudioVisualizer {
 
   onEnded?: () => void;
   onAnglesChanged?: (startAngle: number, endAngle: number) => void;
-  onCircleChanged?: (centerX: number, centerY: number, circleSize: number) => void;
+  onCircleChanged?: (centerX: number, centerY: number, outerSize: number, innerSize: number) => void;
 
   constructor() {
     this.audioEngine.onEnded = () => {
@@ -18,8 +18,8 @@ export class AudioVisualizer {
     this.visualization.onAnglesChanged = (startAngle, endAngle) => {
       this.onAnglesChanged?.(startAngle, endAngle);
     };
-    this.visualization.onCircleChanged = (centerX, centerY, circleSize) => {
-      this.onCircleChanged?.(centerX, centerY, circleSize);
+    this.visualization.onCircleChanged = (centerX, centerY, outerSize, innerSize) => {
+      this.onCircleChanged?.(centerX, centerY, outerSize, innerSize);
     };
   }
 
@@ -34,6 +34,10 @@ export class AudioVisualizer {
 
   setCircleSize(size: number) {
     this.visualization.setCircleSize(size);
+  }
+
+  setInnerCircleSize(size: number) {
+    this.visualization.setInnerCircleSize(size);
   }
 
   setCirclePosition(x: number, y: number) {
