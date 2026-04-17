@@ -32,6 +32,10 @@ export class AudioVisualizer {
     this.visualization.setBarCount(count);
   }
 
+  setBarColors(colors: string[]) {
+    this.visualization.setBarColors(colors);
+  }
+
   setCircleSize(size: number) {
     this.visualization.setCircleSize(size);
   }
