@@ -68,6 +68,7 @@ export class VisualizationEditor {
 		this.clearCanvas();
 		const bufferLength = this.barCount;
 		this.editValues = new Uint8Array(bufferLength);
+		this.editValues.fill(255);
 		this.editStartAngle = startAngle;
 		this.editEndAngle = endAngle;
 		this.renderEdit();
@@ -287,8 +288,8 @@ export class VisualizationEditor {
 				}
 			}
 
-			ctx.fillStyle = '#000';
-			ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
+			// Don't clear canvas - let preview mode handle background
+			// Only render the selected circle's bars and dots on top
 			this.renderBarsCallback?.(ctx, this.editValues, this.editStartAngle, this.editEndAngle);
 			this.renderDots(ctx);
 		};

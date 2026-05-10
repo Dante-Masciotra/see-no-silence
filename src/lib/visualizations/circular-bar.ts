@@ -1,6 +1,7 @@
 import { VisualizationEditor } from './editor';
 
 export class CircularBarVisualization {
+  id: string;
   canvas: HTMLCanvasElement | null = null;
   private editor = new VisualizationEditor();
   barCount = 128;
@@ -14,7 +15,8 @@ export class CircularBarVisualization {
   animationId?: number;
   fadeId?: number;
 
-  constructor() {
+  constructor(id?: string) {
+    this.id = id || `circle-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     this.editor.onAnglesChanged = (startAngle, endAngle) => {
       this.onAnglesChanged?.(startAngle, endAngle);
     };
@@ -105,8 +107,7 @@ export class CircularBarVisualization {
     if (!ctx) return;
 
     this.cancelFrame(this.animationId);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
+    // Don't clear canvas here - let AudioVisualizer handle it
     this.renderBars(ctx, values, startAngle, endAngle);
   }
 
@@ -196,7 +197,7 @@ export class CircularBarVisualization {
     if (this.barColors.length === 0) {
       const hue = (index / bufferLength) * 360;
       const saturation = 50 + amplitude * 50;
-      return `hsl(${hue} ${saturation}%, 50%)`;
+      return `hsl(${hue}, ${saturation}%, 50%)`;
     }
 
     let rgb: { r: number; g: number; b: number };
@@ -340,8 +341,8 @@ export class CircularBarVisualization {
       angleRangeRad = Math.PI * 2;
     }
 
-    const bufferLength = values.length;
-    const barAngle = angleRangeRad / bufferLength;
+    const bufferLength = Math.min(values.length, this.barCount);
+    const barAngle = angleRangeRad / this.barCount;
     const barWidth = barAngle * minRadius * center.smaller;
     const maxBarHeight = (maxRadius - minRadius) * center.smaller;
     const minRadiusPx = minRadius * center.smaller;
@@ -364,10 +365,14 @@ export class CircularBarVisualization {
       ctx.translate(center.x, center.y);
       ctx.rotate(angle);
 
-      ctx.fillStyle = this.getBarColor(i, bufferLength, amplitude);
+      ctx.fillStyle = this.getBarColor(i, this.barCount, amplitude);
 
       ctx.beginPath();
-      ctx.roundRect(minRadiusPx, -barWidth / 2, barHeight, barWidth, barWidth / 2);
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(minRadiusPx, -barWidth / 2, barHeight, barWidth, barWidth / 2);
+      } else {
+        ctx.rect(minRadiusPx, -barWidth / 2, barHeight, barWidth);
+      }
       ctx.fill();
       ctx.restore();
     }

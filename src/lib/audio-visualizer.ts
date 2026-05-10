@@ -1,88 +1,208 @@
 import { AudioEngine } from './audio-engine';
 import { CircularBarVisualization } from './visualizations/circular-bar';
 
+export interface CircleConfig {
+  id: string;
+  startAngle: number;
+  endAngle: number;
+  barCount: number;
+  circleSize: number;
+  innerCircleSize: number;
+  centerX: number;
+  centerY: number;
+  colors: string[];
+}
+
 export class AudioVisualizer {
   private audioEngine = new AudioEngine();
-  private visualization = new CircularBarVisualization();
+  private visualizations: CircularBarVisualization[] = [];
+  private canvas: HTMLCanvasElement | null = null;
   private animationId?: number;
+  private previewId?: number;
 
   onEnded?: () => void;
-  onAnglesChanged?: (startAngle: number, endAngle: number) => void;
-  onCircleChanged?: (centerX: number, centerY: number, outerSize: number, innerSize: number) => void;
+  onAnglesChanged?: (circleId: string, startAngle: number, endAngle: number) => void;
+  onCircleChanged?: (circleId: string, centerX: number, centerY: number, outerSize: number, innerSize: number) => void;
 
   constructor() {
     this.audioEngine.onEnded = () => {
       this.onEnded?.();
     };
-
-    this.visualization.onAnglesChanged = (startAngle, endAngle) => {
-      this.onAnglesChanged?.(startAngle, endAngle);
-    };
-    this.visualization.onCircleChanged = (centerX, centerY, outerSize, innerSize) => {
-      this.onCircleChanged?.(centerX, centerY, outerSize, innerSize);
-    };
   }
 
   setCanvas(canvas: HTMLCanvasElement | null) {
-    this.visualization.setCanvas(canvas);
+    this.canvas = canvas;
+    this.visualizations.forEach(viz => viz.setCanvas(canvas));
   }
 
-  setBarCount(count: number) {
-    this.audioEngine.setBarCount(count);
-    this.visualization.setBarCount(count);
+  addCircle(config: CircleConfig) {
+    const visualization = new CircularBarVisualization(config.id);
+
+    visualization.onAnglesChanged = (startAngle, endAngle) => {
+      this.onAnglesChanged?.(config.id, startAngle, endAngle);
+    };
+    visualization.onCircleChanged = (centerX, centerY, outerSize, innerSize) => {
+      this.onCircleChanged?.(config.id, centerX, centerY, outerSize, innerSize);
+    };
+
+    visualization.setCanvas(this.canvas);
+    visualization.setBarCount(config.barCount);
+    visualization.setBarColors(config.colors);
+    visualization.setCircleSize(config.circleSize);
+    visualization.setInnerCircleSize(config.innerCircleSize);
+    visualization.setCirclePosition(config.centerX / 100, config.centerY / 100);
+
+    this.visualizations.push(visualization);
   }
 
-  setBarColors(colors: string[]) {
-    this.visualization.setBarColors(colors);
+  removeCircle(circleId: string) {
+    const index = this.visualizations.findIndex(viz => viz.id === circleId);
+    if (index !== -1) {
+      const viz = this.visualizations[index];
+      // Stop any edit mode animation
+      viz.stopEditMode();
+      // Clear its canvas
+      viz.clearCanvas();
+      // Remove from array
+      this.visualizations.splice(index, 1);
+    }
   }
 
-  setCircleSize(size: number) {
-    this.visualization.setCircleSize(size);
+  updateCircle(circleId: string, config: Partial<CircleConfig>) {
+    const visualization = this.visualizations.find(viz => viz.id === circleId);
+    if (!visualization) return;
+
+    if (config.barCount !== undefined) {
+      visualization.setBarCount(config.barCount);
+    }
+    if (config.colors !== undefined) {
+      visualization.setBarColors(config.colors);
+    }
+    if (config.circleSize !== undefined) {
+      visualization.setCircleSize(config.circleSize);
+    }
+    if (config.innerCircleSize !== undefined) {
+      visualization.setInnerCircleSize(config.innerCircleSize);
+    }
+    if (config.centerX !== undefined || config.centerY !== undefined) {
+      const newX = config.centerX !== undefined ? config.centerX / 100 : visualization.centerX;
+      const newY = config.centerY !== undefined ? config.centerY / 100 : visualization.centerY;
+      visualization.setCirclePosition(newX, newY);
+    }
   }
 
-  setInnerCircleSize(size: number) {
-    this.visualization.setInnerCircleSize(size);
+  getCircles(): CircleConfig[] {
+    return this.visualizations.map(viz => ({
+      id: viz.id,
+      startAngle: viz.editStartAngle,
+      endAngle: viz.editEndAngle,
+      barCount: viz.barCount,
+      circleSize: viz.outerCircleSize,
+      innerCircleSize: viz.innerCircleSize,
+      centerX: viz.centerX * 100,
+      centerY: viz.centerY * 100,
+      colors: [...viz.barColors],
+    }));
   }
 
-  setCirclePosition(x: number, y: number) {
-    this.visualization.setCirclePosition(x, y);
+  startEditMode(circleId: string, startAngle: number, endAngle: number) {
+    // Stop any existing edit mode
+    this.visualizations.forEach(viz => viz.stopEditMode());
+    
+    // Start preview mode for all circles (renders with dummy data)
+    this.startPreviewMode();
+    
+    // Start interactive edit mode for selected circle
+    const visualization = this.visualizations.find(viz => viz.id === circleId);
+    if (visualization) {
+      visualization.startEditMode(startAngle, endAngle);
+    }
   }
 
-  startEditMode(startAngle: number, endAngle: number) {
-    this.visualization.startEditMode(startAngle, endAngle);
+  startPreviewMode() {
+    // Stop any existing preview
+    this.stopPreviewMode();
+    
+    // Create dummy data for preview
+    const dummyData = new Uint8Array(128);
+    
+    // Start continuous rendering of all circles
+    const render = () => {
+      this.previewId = requestAnimationFrame(render);
+      
+      // Update dummy data for animation
+      for (let i = 0; i < dummyData.length; i++) {
+        dummyData[i] = Math.sin((i / 10) + (Date.now() / 1000)) * 127 + 128;
+      }
+      
+      // Clear canvas once
+      const ctx = this.visualizations[0]?.canvas?.getContext('2d');
+      if (ctx && this.visualizations[0]?.canvas) {
+        ctx.clearRect(0, 0, this.visualizations[0].canvas.width, this.visualizations[0].canvas.height);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, this.visualizations[0].canvas.width, this.visualizations[0].canvas.height);
+      }
+      
+      // Render all visualizations with dummy data
+      this.visualizations.forEach(viz => {
+        viz.renderFrame(dummyData, viz.editStartAngle, viz.editEndAngle);
+      });
+    };
+    
+    render();
   }
 
-  updateEditMode(startAngle: number, endAngle: number) {
-    this.visualization.updateEditMode(startAngle, endAngle);
+  stopPreviewMode() {
+    if (this.previewId) {
+      cancelAnimationFrame(this.previewId);
+      this.previewId = undefined;
+    }
   }
 
-  stopEditMode() {
-    this.visualization.stopEditMode();
+  updateEditMode(circleId: string, startAngle: number, endAngle: number) {
+    const visualization = this.visualizations.find(viz => viz.id === circleId);
+    if (visualization) {
+      visualization.updateEditMode(startAngle, endAngle);
+    }
+  }
+
+  stopEditMode(circleId?: string) {
+    if (circleId) {
+      const visualization = this.visualizations.find(viz => viz.id === circleId);
+      if (visualization) {
+        visualization.stopEditMode();
+      }
+    } else {
+      this.visualizations.forEach(viz => viz.stopEditMode());
+      this.stopPreviewMode();
+      this.clearCanvas();
+    }
   }
 
   handleCanvasMouseDown(event: MouseEvent) {
-    this.visualization.handleCanvasMouseDown(event);
+    // Handle mouse events for all visualizations
+    this.visualizations.forEach(viz => viz.handleCanvasMouseDown(event));
   }
 
   handleCanvasMouseMove(event: MouseEvent) {
-    this.visualization.handleCanvasMouseMove(event);
+    this.visualizations.forEach(viz => viz.handleCanvasMouseMove(event));
   }
 
   handleCanvasMouseUp() {
-    this.visualization.handleCanvasMouseUp();
+    this.visualizations.forEach(viz => viz.handleCanvasMouseUp());
   }
 
   clearCanvas() {
-    this.visualization.clearCanvas();
+    this.visualizations.forEach(viz => viz.clearCanvas());
   }
 
   async loadFile(file: File) {
-    this.visualization.clearCanvas();
+    this.visualizations.forEach(viz => viz.clearCanvas());
     await this.audioEngine.loadFile(file);
   }
 
   async togglePlayback() {
-    this.visualization.stopEditMode();
+    this.visualizations.forEach(viz => viz.stopEditMode());
 
     const isPlaying = await this.audioEngine.togglePlayback();
 
@@ -94,7 +214,7 @@ export class AudioVisualizer {
 
     this.cancelFrame(this.animationId);
     const displayValues = this.audioEngine.getDisplayValues(this.audioEngine.visualData, this.audioEngine.getBarCount());
-    this.visualization.fadeToZero(displayValues, this.visualization.editStartAngle, this.visualization.editEndAngle);
+    this.visualizations.forEach(viz => viz.fadeToZero(displayValues, viz.editStartAngle, viz.editEndAngle));
     return false;
   }
 
@@ -105,9 +225,9 @@ export class AudioVisualizer {
 
   destroy() {
     this.stopPlayback();
-    this.stopEditMode();
+    this.visualizations.forEach(viz => viz.stopEditMode());
     this.audioEngine.destroy();
-    this.visualization.clearCanvas();
+    this.visualizations.forEach(viz => viz.clearCanvas());
   }
 
   private cancelFrame(frameId: number | undefined) {
@@ -117,7 +237,7 @@ export class AudioVisualizer {
   }
 
   private draw() {
-    this.visualization.stopEditMode();
+    this.visualizations.forEach(viz => viz.stopEditMode());
     const analyser = this.audioEngine.analyser;
     if (!analyser) return;
 
@@ -140,7 +260,16 @@ export class AudioVisualizer {
       }
 
       const displayValues = this.audioEngine.getDisplayValues(this.audioEngine.visualData, this.audioEngine.getBarCount());
-      this.visualization.renderFrame(displayValues, this.visualization.editStartAngle, this.visualization.editEndAngle);
+
+      // Clear canvas once
+      const ctx = this.visualizations[0]?.canvas?.getContext('2d');
+      if (ctx && this.visualizations[0]?.canvas) {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, this.visualizations[0].canvas.width, this.visualizations[0].canvas.height);
+      }
+
+      // Render all visualizations
+      this.visualizations.forEach(viz => viz.renderFrame(displayValues, viz.editStartAngle, viz.editEndAngle));
     };
 
     render();
