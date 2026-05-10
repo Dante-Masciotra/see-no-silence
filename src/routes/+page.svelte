@@ -126,6 +126,7 @@
     const circle = state.circles.find(c => c.id === circleId);
     if (circle) {
       circle.startAngle = clampAngle(value);
+      state.circles = [...state.circles];
       visualizer.updateCircle(circleId, { startAngle: circle.startAngle });
     }
   };
@@ -134,6 +135,7 @@
     const circle = state.circles.find(c => c.id === circleId);
     if (circle) {
       circle.endAngle = clampAngle(value);
+      state.circles = [...state.circles];
       visualizer.updateCircle(circleId, { endAngle: circle.endAngle });
     }
   };

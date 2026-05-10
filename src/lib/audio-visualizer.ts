@@ -89,6 +89,11 @@ export class AudioVisualizer {
       const newY = config.centerY !== undefined ? config.centerY / 100 : visualization.centerY;
       visualization.setCirclePosition(newX, newY);
     }
+    if (config.startAngle !== undefined || config.endAngle !== undefined) {
+      const newStart = config.startAngle !== undefined ? config.startAngle : visualization.editStartAngle;
+      const newEnd = config.endAngle !== undefined ? config.endAngle : visualization.editEndAngle;
+      visualization.updateEditMode(newStart, newEnd);
+    }
   }
 
   getCircles(): CircleConfig[] {

@@ -124,7 +124,7 @@ export class VisualizationEditor {
 	}
 
 	handleCanvasMouseDown(event: MouseEvent) {
-		if (!this.canvas) return;
+		if (!this.canvas || this.editId === undefined) return;
 
 		const rect = this.canvas.getBoundingClientRect();
 		const canvasX = event.clientX - rect.left;
@@ -132,33 +132,18 @@ export class VisualizationEditor {
 
 		if (this.isDotHit(canvasX, canvasY, this.getCenterHandlePosition())) {
 			this.draggingDot = 'center';
-			if (this.editId === undefined) {
-				this.renderEdit();
-			}
 		} else if (this.isDotHit(canvasX, canvasY, this.getOuterResizeHandlePosition())) {
 			this.draggingDot = 'resizeOuter';
-			if (this.editId === undefined) {
-				this.renderEdit();
-			}
 		} else if (this.isDotHit(canvasX, canvasY, this.getInnerResizeHandlePosition())) {
 			this.draggingDot = 'resizeInner';
-			if (this.editId === undefined) {
-				this.renderEdit();
-			}
 		} else if (this.isDotHit(canvasX, canvasY, this.getDotPosition(this.editStartAngle)!)) {
 			this.draggingDot = 'start';
 			this.dragStartAngle = this.editStartAngle;
 			this.dragStartMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
-			if (this.editId === undefined) {
-				this.renderEdit();
-			}
 		} else if (this.isDotHit(canvasX, canvasY, this.getDotPosition(this.editEndAngle)!)) {
 			this.draggingDot = 'end';
 			this.dragStartAngle = this.editEndAngle;
 			this.dragStartMouseAngle = this.getAngleFromPoint(canvasX, canvasY);
-			if (this.editId === undefined) {
-				this.renderEdit();
-			}
 		}
 	}
 
