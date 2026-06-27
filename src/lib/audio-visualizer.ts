@@ -1,46 +1,238 @@
+import { AudioEngine } from './audio-engine';
+import { CircularBarVisualization } from './visualizations/circular-bar';
+
+export interface CircleConfig {
+  id: string;
+  startAngle: number;
+  endAngle: number;
+  barCount: number;
+  circleSize: number;
+  innerCircleSize: number;
+  centerX: number;
+  centerY: number;
+  colors: string[];
+}
+
 export class AudioVisualizer {
-  canvas: HTMLCanvasElement | null = null;
-  audioContext: AudioContext | undefined;
-  analyser: AnalyserNode | undefined;
-  audioElement: HTMLAudioElement | undefined;
-  mediaSource: MediaElementAudioSourceNode | undefined;
-  audioUrl: string | undefined;
-  animationId: number | undefined;
-  fadeId: number | undefined;
-  visualData = new Uint8Array(0);
+  private audioEngine = new AudioEngine();
+  private visualizations: CircularBarVisualization[] = [];
+  private canvas: HTMLCanvasElement | null = null;
+  private animationId?: number;
+  private previewId?: number;
+
   onEnded?: () => void;
+  onAnglesChanged?: (circleId: string, startAngle: number, endAngle: number) => void;
+  onCircleChanged?: (circleId: string, centerX: number, centerY: number, outerSize: number, innerSize: number) => void;
+
+  constructor() {
+    this.audioEngine.onEnded = () => {
+      this.onEnded?.();
+    };
+  }
 
   setCanvas(canvas: HTMLCanvasElement | null) {
     this.canvas = canvas;
+    this.visualizations.forEach(viz => viz.setCanvas(canvas));
   }
 
-  private resetVisualData(length: number) {
-    this.visualData = new Uint8Array(length);
+  addCircle(config: CircleConfig) {
+    const visualization = new CircularBarVisualization(config.id);
+
+    visualization.onAnglesChanged = (startAngle, endAngle) => {
+      this.onAnglesChanged?.(config.id, startAngle, endAngle);
+    };
+    visualization.onCircleChanged = (centerX, centerY, outerSize, innerSize) => {
+      this.onCircleChanged?.(config.id, centerX, centerY, outerSize, innerSize);
+    };
+
+    visualization.setCanvas(this.canvas);
+    visualization.setBarCount(config.barCount);
+    visualization.setBarColors(config.colors);
+    visualization.setCircleSize(config.circleSize);
+    visualization.setInnerCircleSize(config.innerCircleSize);
+    visualization.setCirclePosition(config.centerX / 100, config.centerY / 100);
+
+    this.visualizations.push(visualization);
   }
 
-  private createAudioContext() {
-    if (!this.audioContext) {
-      const audioCtor = (window.AudioContext || (window as any).webkitAudioContext) as typeof AudioContext;
-      this.audioContext = new audioCtor();
-      this.analyser = this.audioContext.createAnalyser();
-      this.analyser.fftSize = 256;
+  removeCircle(circleId: string) {
+    const index = this.visualizations.findIndex(viz => viz.id === circleId);
+    if (index !== -1) {
+      const viz = this.visualizations[index];
+      // Stop any edit mode animation
+      viz.stopEditMode();
+      // Clear its canvas
+      viz.clearCanvas();
+      // Remove from array
+      this.visualizations.splice(index, 1);
+    }
+  }
+
+  updateCircle(circleId: string, config: Partial<CircleConfig>) {
+    const visualization = this.visualizations.find(viz => viz.id === circleId);
+    if (!visualization) return;
+
+    if (config.barCount !== undefined) {
+      visualization.setBarCount(config.barCount);
+    }
+    if (config.colors !== undefined) {
+      visualization.setBarColors(config.colors);
+    }
+    if (config.circleSize !== undefined) {
+      visualization.setCircleSize(config.circleSize);
+    }
+    if (config.innerCircleSize !== undefined) {
+      visualization.setInnerCircleSize(config.innerCircleSize);
+    }
+    if (config.centerX !== undefined || config.centerY !== undefined) {
+      const newX = config.centerX !== undefined ? config.centerX / 100 : visualization.centerX;
+      const newY = config.centerY !== undefined ? config.centerY / 100 : visualization.centerY;
+      visualization.setCirclePosition(newX, newY);
+    }
+    if (config.startAngle !== undefined || config.endAngle !== undefined) {
+      const newStart = config.startAngle !== undefined ? config.startAngle : visualization.editStartAngle;
+      const newEnd = config.endAngle !== undefined ? config.endAngle : visualization.editEndAngle;
+      visualization.updateEditMode(newStart, newEnd);
+    }
+  }
+
+  getCircles(): CircleConfig[] {
+    return this.visualizations.map(viz => ({
+      id: viz.id,
+      startAngle: viz.editStartAngle,
+      endAngle: viz.editEndAngle,
+      barCount: viz.barCount,
+      circleSize: viz.outerCircleSize,
+      innerCircleSize: viz.innerCircleSize,
+      centerX: viz.centerX * 100,
+      centerY: viz.centerY * 100,
+      colors: [...viz.barColors],
+    }));
+  }
+
+  startEditMode(circleId: string, startAngle: number, endAngle: number) {
+    // Stop any existing edit mode
+    this.visualizations.forEach(viz => viz.stopEditMode());
+    
+    // Start preview mode for all circles (renders with dummy data)
+    this.startPreviewMode();
+    
+    // Start interactive edit mode for selected circle
+    const visualization = this.visualizations.find(viz => viz.id === circleId);
+    if (visualization) {
+      visualization.startEditMode(startAngle, endAngle);
+    }
+  }
+
+  startPreviewMode() {
+    // Stop any existing preview
+    this.stopPreviewMode();
+    
+    // Create dummy data for preview
+    const dummyData = new Uint8Array(128);
+    
+    // Start continuous rendering of all circles
+    const render = () => {
+      this.previewId = requestAnimationFrame(render);
+      
+      // Update dummy data for animation
+      for (let i = 0; i < dummyData.length; i++) {
+        dummyData[i] = Math.sin((i / 10) + (Date.now() / 1000)) * 127 + 128;
+      }
+      
+      // Clear canvas once
+      const ctx = this.visualizations[0]?.canvas?.getContext('2d');
+      if (ctx && this.visualizations[0]?.canvas) {
+        ctx.clearRect(0, 0, this.visualizations[0].canvas.width, this.visualizations[0].canvas.height);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, this.visualizations[0].canvas.width, this.visualizations[0].canvas.height);
+      }
+      
+      // Render all visualizations with dummy data
+      this.visualizations.forEach(viz => {
+        viz.renderFrame(dummyData, viz.editStartAngle, viz.editEndAngle);
+      });
+    };
+    
+    render();
+  }
+
+  stopPreviewMode() {
+    if (this.previewId) {
+      cancelAnimationFrame(this.previewId);
+      this.previewId = undefined;
+    }
+  }
+
+  updateEditMode(circleId: string, startAngle: number, endAngle: number) {
+    const visualization = this.visualizations.find(viz => viz.id === circleId);
+    if (visualization) {
+      visualization.updateEditMode(startAngle, endAngle);
+    }
+  }
+
+  stopEditMode(circleId?: string) {
+    if (circleId) {
+      const visualization = this.visualizations.find(viz => viz.id === circleId);
+      if (visualization) {
+        visualization.stopEditMode();
+      }
+    } else {
+      this.visualizations.forEach(viz => viz.stopEditMode());
+      this.stopPreviewMode();
+      this.clearCanvas();
+    }
+  }
+
+  handleCanvasMouseDown(event: MouseEvent) {
+    // Handle mouse events for all visualizations
+    this.visualizations.forEach(viz => viz.handleCanvasMouseDown(event));
+  }
+
+  handleCanvasMouseMove(event: MouseEvent) {
+    this.visualizations.forEach(viz => viz.handleCanvasMouseMove(event));
+  }
+
+  handleCanvasMouseUp() {
+    this.visualizations.forEach(viz => viz.handleCanvasMouseUp());
+  }
+
+  clearCanvas() {
+    this.visualizations.forEach(viz => viz.clearCanvas());
+  }
+
+  async loadFile(file: File) {
+    this.visualizations.forEach(viz => viz.clearCanvas());
+    await this.audioEngine.loadFile(file);
+  }
+
+  async togglePlayback() {
+    this.visualizations.forEach(viz => viz.stopEditMode());
+
+    const isPlaying = await this.audioEngine.togglePlayback();
+
+    if (isPlaying) {
+      this.cancelFrame(this.animationId);
+      this.draw();
+      return true;
     }
 
-    if (!this.audioElement) {
-      this.audioElement = new Audio();
-      this.audioElement.crossOrigin = 'anonymous';
-      this.audioElement.preload = 'auto';
-      this.audioElement.onended = () => {
-        this.clearCanvas();
-        this.onEnded?.();
-      };
-    }
+    this.cancelFrame(this.animationId);
+    const displayValues = this.audioEngine.getDisplayValues(this.audioEngine.visualData, this.audioEngine.getBarCount());
+    this.visualizations.forEach(viz => viz.fadeToZero(displayValues, viz.editStartAngle, viz.editEndAngle));
+    return false;
+  }
 
-    if (!this.mediaSource && this.audioElement && this.analyser && this.audioContext) {
-      this.mediaSource = this.audioContext.createMediaElementSource(this.audioElement);
-      this.mediaSource.connect(this.analyser);
-      this.analyser.connect(this.audioContext.destination);
-    }
+  stopPlayback() {
+    this.audioEngine.stopPlayback();
+    this.cancelFrame(this.animationId);
+  }
+
+  destroy() {
+    this.stopPlayback();
+    this.visualizations.forEach(viz => viz.stopEditMode());
+    this.audioEngine.destroy();
+    this.visualizations.forEach(viz => viz.clearCanvas());
   }
 
   private cancelFrame(frameId: number | undefined) {
@@ -49,176 +241,42 @@ export class AudioVisualizer {
     }
   }
 
-  private getCanvasContext(): CanvasRenderingContext2D | null {
-    const canvasEl = this.canvas;
-    if (!canvasEl) return null;
-
-    const ctx = canvasEl.getContext('2d');
-    return ctx;
-  }
-
-  private renderBars(ctx: CanvasRenderingContext2D, values: Uint8Array, bufferLength: number) {
-    const canvasEl = this.canvas;
-    if (!canvasEl) return;
-
-    const centerX = canvasEl.width / 2;
-    const centerY = canvasEl.height / 2;
-    const radius = 100;
-
-    for (let i = 0; i < bufferLength; i++) {
-      const barHeight = (values[i] / 255) * 100;
-      const angle = (i / bufferLength) * Math.PI * 2;
-
-      const xStart = centerX + Math.cos(angle) * radius;
-      const yStart = centerY + Math.sin(angle) * radius;
-      const xEnd = centerX + Math.cos(angle) * (radius + barHeight);
-      const yEnd = centerY + Math.sin(angle) * (radius + barHeight);
-
-      ctx.strokeStyle = `hsl(${(i / bufferLength) * 360}, 100%, 50%)`;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(xStart, yStart);
-      ctx.lineTo(xEnd, yEnd);
-      ctx.stroke();
-    }
-  }
-
-  async loadFile(file: File) {
-    if (this.audioElement && !this.audioElement.paused) {
-      this.audioElement.pause();
-    }
-
-    this.createAudioContext();
-
-    if (!this.audioElement) return;
-
-    if (this.audioUrl) {
-      URL.revokeObjectURL(this.audioUrl);
-    }
-
-    this.audioUrl = URL.createObjectURL(file);
-    this.audioElement.src = this.audioUrl;
-    this.audioElement.load();
-
-    this.cancelFrame(this.animationId);
-    this.cancelFrame(this.fadeId);
-    this.clearCanvas();
-  }
-
-  async togglePlayback() {
-    if (!this.audioElement) return false;
-
-    this.createAudioContext();
-
-    if (!this.audioContext) return false;
-    if (this.audioContext.state === 'suspended') {
-      await this.audioContext.resume();
-    }
-
-    if (this.audioElement.paused) {
-      await this.audioElement.play();
-      this.cancelFrame(this.fadeId);
-      this.cancelFrame(this.animationId);
-      if (this.analyser) {
-        this.resetVisualData(this.analyser.frequencyBinCount);
-      }
-      this.draw();
-      return true;
-    }
-
-    this.audioElement.pause();
-    this.cancelFrame(this.animationId);
-    this.fadeToZero();
-    return false;
-  }
-
-  clearCanvas() {
-    const canvasEl = this.canvas;
-    if (!canvasEl) return;
-
-    const ctx = canvasEl.getContext('2d');
-    if (!ctx) return;
-
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
-  }
-
-  private fadeToZero() {
-    const ctx = this.getCanvasContext();
-    if (!ctx || !this.visualData.length) return;
-    this.cancelFrame(this.fadeId);
-
-    const bufferLength = this.visualData.length;
-    const values = new Uint8Array(this.visualData);
-
-    const renderFade = () => {
-      this.fadeId = requestAnimationFrame(renderFade);
-      let done = true;
-
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
-
-      for (let i = 0; i < bufferLength; i++) {
-        values[i] = Math.max(0, values[i] - 8);
-        if (values[i] > 0) done = false;
-      }
-
-      this.renderBars(ctx, values, bufferLength);
-
-      if (done) {
-        this.cancelFrame(this.fadeId);
-        this.fadeId = undefined;
-      }
-    };
-
-    renderFade();
-  }
-
   private draw() {
-    const ctx = this.getCanvasContext();
-    const analyserNode = this.analyser;
-    if (!ctx || !analyserNode) return;
+    this.visualizations.forEach(viz => viz.stopEditMode());
+    const analyser = this.audioEngine.analyser;
+    if (!analyser) return;
 
-    const bufferLength = analyserNode.frequencyBinCount;
-    const dataArray = new Uint8Array(bufferLength);
-
-    if (this.visualData.length !== bufferLength) {
-      this.resetVisualData(bufferLength);
-    }
+    const sampleBuffer = new Uint8Array(analyser.frequencyBinCount);
 
     const render = () => {
       this.animationId = requestAnimationFrame(render);
-      analyserNode.getByteFrequencyData(dataArray);
+      analyser.getByteFrequencyData(sampleBuffer);
 
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, this.canvas!.width, this.canvas!.height);
+      if (this.audioEngine.visualData.length !== sampleBuffer.length) {
+        this.audioEngine.resetVisualData(sampleBuffer.length);
+      }
 
-      for (let i = 0; i < bufferLength; i++) {
-        const targetValue = dataArray[i];
-        const currentValue = this.visualData[i];
-        const rampStep = 12;
-
-        this.visualData[i] = currentValue < targetValue
-          ? Math.min(targetValue, currentValue + rampStep)
+      for (let i = 0; i < sampleBuffer.length; i++) {
+        const targetValue = sampleBuffer[i];
+        const currentValue = this.audioEngine.visualData[i];
+        this.audioEngine.visualData[i] = currentValue < targetValue
+          ? Math.min(targetValue, currentValue + 12)
           : targetValue;
       }
 
-      this.renderBars(ctx, this.visualData, bufferLength);
+      const displayValues = this.audioEngine.getDisplayValues(this.audioEngine.visualData, this.audioEngine.getBarCount());
+
+      // Clear canvas once
+      const ctx = this.visualizations[0]?.canvas?.getContext('2d');
+      if (ctx && this.visualizations[0]?.canvas) {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, this.visualizations[0].canvas.width, this.visualizations[0].canvas.height);
+      }
+
+      // Render all visualizations
+      this.visualizations.forEach(viz => viz.renderFrame(displayValues, viz.editStartAngle, viz.editEndAngle));
     };
 
     render();
-  }
-
-  destroy() {
-    this.cancelFrame(this.animationId);
-    if (this.audioElement && !this.audioElement.paused) {
-      this.audioElement.pause();
-    }
-    this.audioContext?.close();
-
-    if (this.audioUrl) {
-      URL.revokeObjectURL(this.audioUrl);
-      this.audioUrl = undefined;
-    }
   }
 }
