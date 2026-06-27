@@ -1,5 +1,6 @@
 import { AudioEngine } from './audio-engine';
 import { CircularBarVisualization } from './visualizations/circular-bar';
+import { ScatterCircleVisualization } from './visualizations/scatter-circle';
 
 export interface CircleConfig {
   id: string;
@@ -11,11 +12,12 @@ export interface CircleConfig {
   centerX: number;
   centerY: number;
   colors: string[];
+  type?: 'bar' | 'scatter'; // 'bar' for CircularBarVisualization, 'scatter' for ScatterCircleVisualization
 }
 
 export class AudioVisualizer {
   private audioEngine = new AudioEngine();
-  private visualizations: CircularBarVisualization[] = [];
+  private visualizations: (CircularBarVisualization | ScatterCircleVisualization)[] = [];
   private canvas: HTMLCanvasElement | null = null;
   private animationId?: number;
   private previewId?: number;
@@ -36,7 +38,14 @@ export class AudioVisualizer {
   }
 
   addCircle(config: CircleConfig) {
-    const visualization = new CircularBarVisualization(config.id);
+    const vizType = config.type || 'bar';
+    let visualization: CircularBarVisualization | ScatterCircleVisualization;
+
+    if (vizType === 'scatter') {
+      visualization = new ScatterCircleVisualization(config.id);
+    } else {
+      visualization = new CircularBarVisualization(config.id);
+    }
 
     visualization.onAnglesChanged = (startAngle, endAngle) => {
       this.onAnglesChanged?.(config.id, startAngle, endAngle);
@@ -46,8 +55,15 @@ export class AudioVisualizer {
     };
 
     visualization.setCanvas(this.canvas);
-    visualization.setBarCount(config.barCount);
-    visualization.setBarColors(config.colors);
+    
+    if (vizType === 'scatter' && visualization instanceof ScatterCircleVisualization) {
+      visualization.setDotCount(config.barCount);
+      visualization.setDotColors(config.colors);
+    } else if (visualization instanceof CircularBarVisualization) {
+      visualization.setBarCount(config.barCount);
+      visualization.setBarColors(config.colors);
+    }
+    
     visualization.setCircleSize(config.circleSize);
     visualization.setInnerCircleSize(config.innerCircleSize);
     visualization.setCirclePosition(config.centerX / 100, config.centerY / 100);
@@ -69,14 +85,81 @@ export class AudioVisualizer {
   }
 
   updateCircle(circleId: string, config: Partial<CircleConfig>) {
-    const visualization = this.visualizations.find(viz => viz.id === circleId);
-    if (!visualization) return;
+    const vizIndex = this.visualizations.findIndex(viz => viz.id === circleId);
+    if (vizIndex === -1) return;
+    
+    let visualization = this.visualizations[vizIndex];
+    
+    // Check if type needs to change
+    if (config.type !== undefined) {
+      const currentType = visualization instanceof ScatterCircleVisualization ? 'scatter' : 'bar';
+      if (config.type !== currentType) {
+        // Save current state
+        const currentState = {
+          id: visualization.id,
+          barCount: visualization instanceof ScatterCircleVisualization ? visualization.dotCount : visualization.barCount,
+          colors: visualization instanceof ScatterCircleVisualization ? visualization.dotColors : visualization.barColors,
+          circleSize: visualization.outerCircleSize,
+          innerCircleSize: visualization.innerCircleSize,
+          centerX: visualization.centerX,
+          centerY: visualization.centerY,
+          startAngle: visualization.editStartAngle,
+          endAngle: visualization.editEndAngle,
+        };
+        
+        // Stop the old visualization
+        visualization.stopEditMode();
+        
+        // Create new visualization with the new type
+        if (config.type === 'scatter') {
+          visualization = new ScatterCircleVisualization(visualization.id);
+        } else {
+          visualization = new CircularBarVisualization(visualization.id);
+        }
+        
+        // Set up callbacks
+        visualization.onAnglesChanged = (startAngle, endAngle) => {
+          this.onAnglesChanged?.(circleId, startAngle, endAngle);
+        };
+        visualization.onCircleChanged = (centerX, centerY, outerSize, innerSize) => {
+          this.onCircleChanged?.(circleId, centerX, centerY, outerSize, innerSize);
+        };
+        
+        // Set canvas
+        visualization.setCanvas(this.canvas);
+        
+        // Restore state
+        if (config.type === 'scatter' && visualization instanceof ScatterCircleVisualization) {
+          visualization.setDotCount(currentState.barCount);
+          visualization.setDotColors(currentState.colors);
+        } else if (visualization instanceof CircularBarVisualization) {
+          visualization.setBarCount(currentState.barCount);
+          visualization.setBarColors(currentState.colors);
+        }
+        
+        visualization.setCircleSize(currentState.circleSize);
+        visualization.setInnerCircleSize(currentState.innerCircleSize);
+        visualization.setCirclePosition(currentState.centerX, currentState.centerY);
+        visualization.updateEditMode(currentState.startAngle, currentState.endAngle);
+        
+        // Replace in array
+        this.visualizations[vizIndex] = visualization;
+      }
+    }
 
     if (config.barCount !== undefined) {
-      visualization.setBarCount(config.barCount);
+      if (visualization instanceof ScatterCircleVisualization) {
+        visualization.setDotCount(config.barCount);
+      } else if (visualization instanceof CircularBarVisualization) {
+        visualization.setBarCount(config.barCount);
+      }
     }
     if (config.colors !== undefined) {
-      visualization.setBarColors(config.colors);
+      if (visualization instanceof ScatterCircleVisualization) {
+        visualization.setDotColors(config.colors);
+      } else if (visualization instanceof CircularBarVisualization) {
+        visualization.setBarColors(config.colors);
+      }
     }
     if (config.circleSize !== undefined) {
       visualization.setCircleSize(config.circleSize);
@@ -101,12 +184,13 @@ export class AudioVisualizer {
       id: viz.id,
       startAngle: viz.editStartAngle,
       endAngle: viz.editEndAngle,
-      barCount: viz.barCount,
+      barCount: viz instanceof ScatterCircleVisualization ? viz.dotCount : viz.barCount,
       circleSize: viz.outerCircleSize,
       innerCircleSize: viz.innerCircleSize,
       centerX: viz.centerX * 100,
       centerY: viz.centerY * 100,
-      colors: [...viz.barColors],
+      colors: viz instanceof ScatterCircleVisualization ? [...viz.dotColors] : [...viz.barColors],
+      type: viz instanceof ScatterCircleVisualization ? 'scatter' : 'bar',
     }));
   }
 

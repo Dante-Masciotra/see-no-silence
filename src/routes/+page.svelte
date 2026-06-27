@@ -140,6 +140,15 @@
     }
   };
 
+  const updateType = (circleId: string, type: 'bar' | 'scatter') => {
+    const circle = state.circles.find(c => c.id === circleId);
+    if (circle) {
+      circle.type = type;
+      state.circles = [...state.circles];
+      visualizer.updateCircle(circleId, { type });
+    }
+  };
+
   const updateColor = (circleId: string, index: number, color: string) => {
     const circle = state.circles.find(c => c.id === circleId);
     if (circle) {
@@ -193,6 +202,7 @@
       centerX: position.x,
       centerY: position.y,
       colors: [],
+      type: 'bar',
     };
     visualizer.addCircle(newCircle);
     state.selectedCircleId = newCircle.id;
@@ -300,6 +310,25 @@
         {#if state.selectedCircleId}
           {@const selectedCircle = state.circles.find(c => c.id === state.selectedCircleId)}
           {#if selectedCircle}
+            <div class="flex flex-col gap-2">
+              <label class="font-semibold">Visualization Type</label>
+              <div class="flex gap-2">
+                <button
+                  type="button"
+                  onclick={() => updateType(selectedCircle.id, 'bar')}
+                  class="px-4 py-2 rounded text-sm font-semibold transition {selectedCircle.type === 'bar' || !selectedCircle.type ? 'bg-violet-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'}"
+                >
+                  Bar
+                </button>
+                <button
+                  type="button"
+                  onclick={() => updateType(selectedCircle.id, 'scatter')}
+                  class="px-4 py-2 rounded text-sm font-semibold transition {selectedCircle.type === 'scatter' ? 'bg-violet-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'}"
+                >
+                  Scatter
+                </button>
+              </div>
+            </div>
             <div class="flex flex-col gap-2">
               <label class="font-semibold" for="startAngle">Start angle (white dot)</label>
               <input
