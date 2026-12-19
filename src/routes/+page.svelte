@@ -1,11 +1,23 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { onDestroy } from 'svelte';
-	import { AudioVisualizer, type CircleConfig } from '$lib/audio-visualizer';
+	import { clampAngle, clampBarCount, clampCircleRadii } from '$lib/geometry';
+	import {
+		createDefaultCircle,
+		MAX_BAR_COUNT,
+		MAX_OUTER_RADIUS,
+		MIN_BAR_COUNT,
+		MIN_INNER_RADIUS,
+		MIN_OUTER_RADIUS,
+		MIN_RING_GAP,
+		type CircleConfig
+	} from '$lib/types';
+	import { VisualizerController } from '$lib/visualizer-controller';
 
-	let canvas: HTMLCanvasElement | null = null;
-	const visualizer = new AudioVisualizer();
-	const state = $state({
+	let canvas = $state<HTMLCanvasElement | null>(null);
+	let canvasContainer = $state<HTMLDivElement | null>(null);
+
+	const appState = $state({
 		isPlaying: false,
 		audioLoaded: false,
 		editMode: false,
@@ -13,56 +25,85 @@
 		circles: [] as CircleConfig[]
 	});
 
-	visualizer.onEnded = () => {
-		state.isPlaying = false;
-	};
+	const selectedCircle = $derived(
+		appState.circles.find((circle) => circle.id === appState.selectedCircleId) ?? null
+	);
 
-	visualizer.onAnglesChanged = (circleId: string, startAngle: number, endAngle: number) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.startAngle = startAngle;
-			circle.endAngle = endAngle;
+	const controller = new VisualizerController({
+		getCircles: () => appState.circles,
+		getSelectedCircleId: () => appState.selectedCircleId,
+		onCircleChange: (circleId, patch) => {
+			updateCircle(circleId, patch);
+		},
+		onEnded: () => {
+			appState.isPlaying = false;
+		},
+		onError: (error) => {
+			console.error('Audio playback error:', error);
+			appState.isPlaying = false;
 		}
-	};
+	});
 
-	visualizer.onCircleChanged = (
-		circleId: string,
-		centerX: number,
-		centerY: number,
-		outerSize: number,
-		innerSize: number
-	) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.circleSize = outerSize;
-			circle.innerCircleSize = innerSize;
-			circle.centerX = centerX * 100;
-			circle.centerY = centerY * 100;
+	function updateCircle(circleId: string, patch: Partial<CircleConfig>): void {
+		const circle = appState.circles.find((c) => c.id === circleId);
+		if (!circle) return;
+
+		if (patch.startAngle !== undefined) {
+			circle.startAngle = clampAngle(patch.startAngle);
 		}
-	};
+		if (patch.endAngle !== undefined) {
+			circle.endAngle = clampAngle(patch.endAngle);
+		}
+		if (patch.barCount !== undefined) {
+			circle.barCount = clampBarCount(patch.barCount);
+		}
+		if (patch.outerRadius !== undefined || patch.innerRadius !== undefined) {
+			const nextRadii = clampCircleRadii(
+				patch.innerRadius ?? circle.innerRadius,
+				patch.outerRadius ?? circle.outerRadius
+			);
+			circle.innerRadius = nextRadii.innerRadius;
+			circle.outerRadius = nextRadii.outerRadius;
+		}
+		if (patch.centerX !== undefined) {
+			circle.centerX = Math.max(0, Math.min(1, patch.centerX));
+		}
+		if (patch.centerY !== undefined) {
+			circle.centerY = Math.max(0, Math.min(1, patch.centerY));
+		}
+		if (patch.colors !== undefined) {
+			circle.colors = [...patch.colors];
+		}
+	}
 
 	$effect(() => {
-		visualizer.setCanvas(canvas);
+		controller.setCanvas(canvas);
 	});
 
 	$effect(() => {
-		// Sync state.circles with visualizer
-		const currentCircles = visualizer.getCircles();
-		state.circles = currentCircles;
+		if (!browser || !canvasContainer) return;
+
+		const syncViewport = () => {
+			if (!canvasContainer) return;
+			const rect = canvasContainer.getBoundingClientRect();
+			controller.setViewport(rect.width, rect.height, window.devicePixelRatio || 1);
+		};
+
+		syncViewport();
+
+		const observer = new ResizeObserver(syncViewport);
+		observer.observe(canvasContainer);
+		window.addEventListener('resize', syncViewport);
+
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('resize', syncViewport);
+		};
 	});
 
-	const resizeCanvas = () => {
-		if (!canvas || !canvas.parentElement) return;
-		const parentRect = canvas.parentElement.getBoundingClientRect();
-		canvas.width = parentRect.width;
-		canvas.height = parentRect.height;
-	};
-
-	$effect(() => {
+	onDestroy(() => {
 		if (!browser) return;
-		resizeCanvas();
-		window.addEventListener('resize', resizeCanvas);
-		return () => window.removeEventListener('resize', resizeCanvas);
+		controller.destroy();
 	});
 
 	const handleFileUpload = async (event: Event) => {
@@ -70,185 +111,90 @@
 		const file = input?.files?.[0];
 		if (!file) return;
 
-		if (state.editMode) {
-			state.editMode = false;
-			visualizer.stopEditMode();
-			visualizer.clearCanvas();
+		if (appState.editMode) {
+			appState.editMode = false;
+			controller.exitEditMode();
 		}
 
-		await visualizer.loadFile(file);
-		state.audioLoaded = true;
-		state.isPlaying = false;
+		const loaded = await controller.loadFile(file);
+		appState.audioLoaded = loaded;
+		appState.isPlaying = false;
 
-		// Add default circle if none exist
-		if (state.circles.length === 0) {
+		if (loaded && appState.circles.length === 0) {
 			addCircle();
 		}
 	};
 
 	const togglePlayback = async () => {
-		if (!browser || !state.audioLoaded || state.editMode) return;
-
-		const isPlaying = await visualizer.togglePlayback();
-		state.isPlaying = isPlaying;
+		if (!browser || !appState.audioLoaded || appState.editMode) return;
+		appState.isPlaying = await controller.togglePlayback();
 	};
 
 	const toggleEditMode = () => {
-		state.editMode = !state.editMode;
+		appState.editMode = !appState.editMode;
 
-		if (state.editMode) {
-			if (state.isPlaying) {
-				visualizer.stopPlayback();
-				state.isPlaying = false;
+		if (appState.editMode) {
+			if (appState.circles.length === 0) {
+				addCircle();
 			}
-			// Start preview mode for all circles
-			visualizer.startPreviewMode();
-
-			// Start edit mode for selected circle
-			if (state.selectedCircleId) {
-				const circle = state.circles.find((c) => c.id === state.selectedCircleId);
-				if (circle) {
-					visualizer.startEditMode(circle.id, circle.startAngle, circle.endAngle);
-				}
-			}
+			appState.isPlaying = false;
+			controller.enterEditMode();
 		} else {
-			visualizer.stopEditMode();
-			visualizer.clearCanvas();
-			// Sync state with visualizer to ensure removed circles are gone
-			state.circles = visualizer.getCircles();
+			controller.exitEditMode();
 		}
 	};
 
-	onDestroy(() => {
-		if (!browser) return;
-		visualizer.destroy();
-	});
-
-	const clampAngle = (angle: number): number => {
-		return Math.max(0, Math.min(360, angle));
-	};
-
-	const updateStartAngle = (circleId: string, value: number) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.startAngle = clampAngle(value);
-			state.circles = [...state.circles];
-			visualizer.updateCircle(circleId, { startAngle: circle.startAngle });
-		}
-	};
-
-	const updateEndAngle = (circleId: string, value: number) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.endAngle = clampAngle(value);
-			state.circles = [...state.circles];
-			visualizer.updateCircle(circleId, { endAngle: circle.endAngle });
-		}
+	const updateAngle = (circleId: string, field: 'startAngle' | 'endAngle', value: number) => {
+		updateCircle(circleId, { [field]: clampAngle(value) });
 	};
 
 	const updateColor = (circleId: string, index: number, color: string) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.colors[index] = color;
-			circle.colors = [...circle.colors];
-			visualizer.updateCircle(circleId, { colors: circle.colors });
-		}
+		const circle = appState.circles.find((c) => c.id === circleId);
+		if (!circle) return;
+		circle.colors[index] = color;
 	};
 
 	const addColor = (circleId: string) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.colors = [...circle.colors, '#ffffff'];
-			visualizer.updateCircle(circleId, { colors: circle.colors });
-		}
+		const circle = appState.circles.find((c) => c.id === circleId);
+		if (!circle) return;
+		circle.colors.push('#ffffff');
 	};
 
 	const removeColor = (circleId: string, index: number) => {
-		const circle = state.circles.find((c) => c.id === circleId);
-		if (circle) {
-			circle.colors = circle.colors.filter((_, i) => i !== index);
-			visualizer.updateCircle(circleId, { colors: circle.colors });
-			// Force state update
-			state.circles = [...state.circles];
-		}
+		const circle = appState.circles.find((c) => c.id === circleId);
+		if (!circle) return;
+		circle.colors.splice(index, 1);
 	};
 
 	const addCircle = () => {
-		// Calculate position to avoid overlap with existing circles
-		const existingCount = state.circles.length;
-		const positions = [
-			{ x: 50, y: 50 }, // center
-			{ x: 25, y: 25 }, // top-left
-			{ x: 75, y: 25 }, // top-right
-			{ x: 25, y: 75 }, // bottom-left
-			{ x: 75, y: 75 }, // bottom-right
-			{ x: 50, y: 25 }, // top-center
-			{ x: 50, y: 75 }, // bottom-center
-			{ x: 25, y: 50 }, // left-center
-			{ x: 75, y: 50 } // right-center
-		];
-		const position = positions[existingCount % positions.length];
-
-		const newCircle: CircleConfig = {
-			id: `circle-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-			startAngle: 0,
-			endAngle: 360,
-			barCount: 128,
-			circleSize: 0.5,
-			innerCircleSize: 0.2,
-			centerX: position.x,
-			centerY: position.y,
-			colors: []
-		};
-		visualizer.addCircle(newCircle);
-		state.selectedCircleId = newCircle.id;
-		// Force state update
-		state.circles = visualizer.getCircles();
-
-		// If in edit mode, select the new circle
-		if (state.editMode) {
-			selectCircle(newCircle.id);
-		}
+		const nextCircle = createDefaultCircle(appState.circles.length);
+		appState.circles.push(nextCircle);
+		appState.selectedCircleId = nextCircle.id;
 	};
 
 	const removeCircle = (circleId: string) => {
-		visualizer.removeCircle(circleId);
-		// Create a new array to force Svelte reactivity
-		const updatedCircles = visualizer.getCircles();
-		state.circles = updatedCircles;
+		const index = appState.circles.findIndex((c) => c.id === circleId);
+		if (index === -1) return;
 
-		// Update selected circle if removed circle was selected
-		if (state.selectedCircleId === circleId) {
-			state.selectedCircleId = updatedCircles[0]?.id || '';
-			// If we have a new selected circle and in edit mode, start edit for it
-			if (state.selectedCircleId && state.editMode) {
-				const circle = updatedCircles.find((c) => c.id === state.selectedCircleId);
-				if (circle) {
-					visualizer.startEditMode(circle.id, circle.startAngle, circle.endAngle);
-				}
-			}
+		appState.circles.splice(index, 1);
+
+		if (appState.selectedCircleId === circleId) {
+			appState.selectedCircleId = appState.circles[0]?.id ?? '';
 		}
-		// If no circles left, exit edit mode
-		if (updatedCircles.length === 0) {
-			state.editMode = false;
-			visualizer.stopEditMode();
-			visualizer.clearCanvas();
+
+		if (appState.circles.length === 0 && appState.editMode) {
+			appState.editMode = false;
+			controller.exitEditMode();
 		}
 	};
 
 	const selectCircle = (circleId: string) => {
-		state.selectedCircleId = circleId;
-		if (state.editMode) {
-			const circle = state.circles.find((c) => c.id === circleId);
-			if (circle) {
-				visualizer.startEditMode(circle.id, circle.startAngle, circle.endAngle);
-			}
-		}
+		appState.selectedCircleId = circleId;
 	};
 </script>
 
 <main
-	class="fixed inset-0 flex flex-col bg-black text-white {state.editMode
+	class="fixed inset-0 flex flex-col bg-black text-white {appState.editMode
 		? 'overflow-auto'
 		: 'overflow-hidden'}"
 >
@@ -262,6 +208,7 @@
 		<input
 			type="file"
 			accept="audio/*"
+			aria-label="Upload audio file"
 			onchange={handleFileUpload}
 			class="block w-full cursor-pointer text-sm text-gray-400 file:mr-4 file:rounded-full file:border-0 file:bg-violet-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-violet-700 hover:file:bg-violet-100"
 		/>
@@ -269,39 +216,39 @@
 		<button
 			type="button"
 			onclick={togglePlayback}
-			disabled={!state.audioLoaded || state.editMode}
-			class="inline-flex items-center justify-center rounded-full bg-violet-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-gray-600"
+			disabled={!appState.audioLoaded || appState.editMode}
+			class="inline-flex items-center justify-center rounded-full bg-violet-600 px-5 py-3 text-sm font-semibold whitespace-nowrap text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-gray-600"
 		>
-			{state.isPlaying ? 'Pause' : 'Play'}
+			{appState.isPlaying ? 'Pause' : 'Play'}
 		</button>
 
 		<button
 			type="button"
 			onclick={toggleEditMode}
-			class="inline-flex items-center justify-center rounded-full bg-gray-700 px-5 py-3 text-sm font-semibold text-white transition hover:bg-gray-600"
+			class="inline-flex items-center justify-center rounded-full bg-gray-700 px-5 py-3 text-sm font-semibold whitespace-nowrap text-white transition hover:bg-gray-600"
 		>
-			{state.editMode ? 'Exit edit mode' : 'Edit canvas'}
+			{appState.editMode ? 'Exit edit mode' : 'Edit canvas'}
 		</button>
 	</div>
 
-	{#if state.editMode}
+	{#if appState.editMode}
 		<div
-			class="w-full flex-none rounded-2xl border border-gray-700 bg-gray-900/80 p-4 px-4 text-sm text-gray-200 shadow-xl"
+			class="w-full flex-none rounded-2xl border border-gray-700 bg-gray-900/80 p-4 text-sm text-gray-200 shadow-xl"
 		>
 			<div class="mb-4 flex flex-wrap gap-4">
 				<div class="flex flex-col gap-2">
 					<div class="font-semibold">Circles</div>
 					<div class="flex flex-wrap gap-2">
-						{#each state.circles as circle (circle.id)}
+						{#each appState.circles as circle, index (circle.id)}
 							<button
 								type="button"
 								onclick={() => selectCircle(circle.id)}
-								class="rounded px-3 py-1 text-xs font-semibold transition {state.selectedCircleId ===
+								class="rounded px-3 py-1 text-xs font-semibold transition {appState.selectedCircleId ===
 								circle.id
 									? 'bg-violet-600 text-white'
 									: 'bg-gray-700 text-gray-300 hover:bg-gray-600'}"
 							>
-								Circle {state.circles.indexOf(circle) + 1}
+								Circle {index + 1}
 							</button>
 						{/each}
 						<button
@@ -314,153 +261,183 @@
 					</div>
 				</div>
 
-				{#if state.selectedCircleId}
-					{@const selectedCircle = state.circles.find((c) => c.id === state.selectedCircleId)}
-					{#if selectedCircle}
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="startAngle">Start angle (white dot)</label>
-							<input
-								id="startAngle"
-								type="number"
-								min="0"
-								max="360"
-								step="1"
-								value={Math.round(selectedCircle.startAngle)}
-								oninput={(e) =>
-									updateStartAngle(selectedCircle.id, parseInt(e.currentTarget.value) || 0)}
-								class="w-20 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-center text-white"
-							/>
-						</div>
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="endAngle">End angle (cyan dot)</label>
-							<input
-								id="endAngle"
-								type="number"
-								min="0"
-								max="360"
-								step="1"
-								value={Math.round(selectedCircle.endAngle)}
-								oninput={(e) =>
-									updateEndAngle(selectedCircle.id, parseInt(e.currentTarget.value) || 0)}
-								class="w-20 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-center text-cyan-400"
-							/>
-						</div>
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="barCount">Bar count</label>
-							<input
-								id="barCount"
-								type="range"
-								min="8"
-								max="128"
-								step="1"
-								bind:value={selectedCircle.barCount}
-								oninput={() =>
-									visualizer.updateCircle(selectedCircle.id, { barCount: selectedCircle.barCount })}
-								class="w-72"
-							/>
-							<span>{selectedCircle.barCount} bars</span>
-						</div>
-						<div class="flex w-full flex-col gap-2">
-							<div class="font-semibold">Bar colors</div>
-							<div class="flex flex-wrap gap-3">
-								{#each selectedCircle.colors as color, index (index)}
-									<div
-										class="flex items-center gap-2 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2"
-									>
-										<input
-											type="color"
-											value={color}
-											oninput={(e) => updateColor(selectedCircle.id, index, e.currentTarget.value)}
-											class="h-10 w-10 rounded-full border-0 p-0"
-										/>
-										<span class="font-mono text-xs text-gray-100">{color}</span>
-										<button
-											type="button"
-											onclick={() => removeColor(selectedCircle.id, index)}
-											class="rounded-full bg-red-600 px-2 py-1 text-xs font-semibold text-white transition hover:bg-red-500"
-										>
-											Remove
-										</button>
-									</div>
-								{/each}
-								<button
-									type="button"
-									onclick={() => addColor(selectedCircle.id)}
-									class="inline-flex items-center justify-center rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-500"
+				{#if selectedCircle}
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="startAngle">Start angle (green dot)</label>
+						<input
+							id="startAngle"
+							type="number"
+							min="0"
+							max="360"
+							step="1"
+							value={Math.round(selectedCircle.startAngle)}
+							oninput={(e) =>
+								updateAngle(selectedCircle.id, 'startAngle', parseInt(e.currentTarget.value) || 0)}
+							class="w-20 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-center text-emerald-400"
+						/>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="endAngle">End angle (cyan dot)</label>
+						<input
+							id="endAngle"
+							type="number"
+							min="0"
+							max="360"
+							step="1"
+							value={Math.round(selectedCircle.endAngle)}
+							oninput={(e) =>
+								updateAngle(selectedCircle.id, 'endAngle', parseInt(e.currentTarget.value) || 0)}
+							class="w-20 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-center text-cyan-400"
+						/>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="barCount">Bar count</label>
+						<input
+							id="barCount"
+							type="range"
+							min={MIN_BAR_COUNT}
+							max={MAX_BAR_COUNT}
+							step="1"
+							bind:value={selectedCircle.barCount}
+							class="w-60"
+						/>
+						<span>{selectedCircle.barCount} bars</span>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="outerRadius">Outer radius (orange dot)</label>
+						<input
+							id="outerRadius"
+							type="range"
+							min={Math.round(MIN_OUTER_RADIUS * 100)}
+							max={Math.round(MAX_OUTER_RADIUS * 100)}
+							step="1"
+							value={Math.round(selectedCircle.outerRadius * 100)}
+							oninput={(e) =>
+								updateCircle(selectedCircle.id, {
+									outerRadius: Number(e.currentTarget.value) / 100
+								})}
+							class="w-48"
+						/>
+						<span>{Math.round(selectedCircle.outerRadius * 100)}%</span>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="innerRadius">Inner radius (purple dot)</label>
+						<input
+							id="innerRadius"
+							type="range"
+							min={Math.round(MIN_INNER_RADIUS * 100)}
+							max={Math.round((selectedCircle.outerRadius - MIN_RING_GAP) * 100)}
+							step="1"
+							value={Math.round(selectedCircle.innerRadius * 100)}
+							oninput={(e) =>
+								updateCircle(selectedCircle.id, {
+									innerRadius: Number(e.currentTarget.value) / 100
+								})}
+							class="w-48"
+						/>
+						<span>{Math.round(selectedCircle.innerRadius * 100)}%</span>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="centerX">Center X</label>
+						<input
+							id="centerX"
+							type="range"
+							min="0"
+							max="100"
+							step="1"
+							value={Math.round(selectedCircle.centerX * 100)}
+							oninput={(e) =>
+								updateCircle(selectedCircle.id, { centerX: Number(e.currentTarget.value) / 100 })}
+							class="w-48"
+						/>
+						<span>{Math.round(selectedCircle.centerX * 100)}%</span>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="centerY">Center Y</label>
+						<input
+							id="centerY"
+							type="range"
+							min="0"
+							max="100"
+							step="1"
+							value={Math.round(selectedCircle.centerY * 100)}
+							oninput={(e) =>
+								updateCircle(selectedCircle.id, { centerY: Number(e.currentTarget.value) / 100 })}
+							class="w-48"
+						/>
+						<span>{Math.round(selectedCircle.centerY * 100)}%</span>
+					</div>
+
+					<div class="flex w-full flex-col gap-2">
+						<div class="font-semibold">Bar colors</div>
+						<div class="flex flex-wrap gap-3">
+							{#each selectedCircle.colors as color, index (index)}
+								<div
+									class="flex items-center gap-2 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2"
 								>
-									Add color
-								</button>
-							</div>
-							<p class="text-gray-400">
-								Choose colors to customize. Remove all to use the original rainbow gradient.
-							</p>
-						</div>
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="circleSize">Max Height</label>
-							<span>{Math.round(selectedCircle.circleSize * 100)}%</span>
-						</div>
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="innerCircleSize">Circle Size</label>
-							<span>{Math.round(selectedCircle.innerCircleSize * 100)}%</span>
-						</div>
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="centerX">Center X</label>
-							<input
-								id="centerX"
-								type="range"
-								min="0"
-								max="100"
-								step="1"
-								bind:value={selectedCircle.centerX}
-								oninput={() =>
-									visualizer.updateCircle(selectedCircle.id, { centerX: selectedCircle.centerX })}
-								class="w-72"
-							/>
-							<span>{Math.round(selectedCircle.centerX)}%</span>
-						</div>
-						<div class="flex flex-col gap-2">
-							<label class="font-semibold" for="centerY">Center Y</label>
-							<input
-								id="centerY"
-								type="range"
-								min="0"
-								max="100"
-								step="1"
-								bind:value={selectedCircle.centerY}
-								oninput={() =>
-									visualizer.updateCircle(selectedCircle.id, { centerY: selectedCircle.centerY })}
-								class="w-72"
-							/>
-							<span>{Math.round(selectedCircle.centerY)}%</span>
-						</div>
-						<div class="flex flex-col gap-2">
+									<input
+										type="color"
+										aria-label="Color stop {index + 1}"
+										value={color}
+										oninput={(e) => updateColor(selectedCircle.id, index, e.currentTarget.value)}
+										class="h-10 w-10 rounded-full border-0 p-0"
+									/>
+									<span class="font-mono text-xs text-gray-100">{color}</span>
+									<button
+										type="button"
+										onclick={() => removeColor(selectedCircle.id, index)}
+										class="rounded-full bg-red-600 px-2 py-1 text-xs font-semibold text-white transition hover:bg-red-500"
+									>
+										Remove
+									</button>
+								</div>
+							{/each}
 							<button
 								type="button"
-								onclick={() => removeCircle(selectedCircle.id)}
-								disabled={state.circles.length <= 1}
-								class="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+								onclick={() => addColor(selectedCircle.id)}
+								class="inline-flex items-center justify-center rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-500"
 							>
-								Remove Circle
+								Add color
 							</button>
 						</div>
-					{/if}
+						<p class="text-gray-400">
+							Choose colors to customize. Remove all to use the original rainbow gradient.
+						</p>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<button
+							type="button"
+							onclick={() => removeCircle(selectedCircle.id)}
+							disabled={appState.circles.length <= 1}
+							class="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+						>
+							Remove Circle
+						</button>
+					</div>
 				{/if}
 			</div>
 			<p class="text-gray-400">
-				Drag the white and cyan dots on the canvas to adjust the start/end positions for your
-				selected circle.
+				Drag the white (center), orange (outer), purple (inner), green (start), and cyan (end) dots
+				on the canvas to adjust the selected circle.
 			</p>
 		</div>
 	{/if}
 
-	<div class={state.editMode ? 'h-screen' : 'min-h-0 flex-1'}>
+	<div bind:this={canvasContainer} class={appState.editMode ? 'h-screen' : 'min-h-0 flex-1'}>
 		<canvas
 			bind:this={canvas}
-			onmousedown={(e) => visualizer.handleCanvasMouseDown(e)}
-			onmousemove={(e) => visualizer.handleCanvasMouseMove(e)}
-			onmouseup={() => visualizer.handleCanvasMouseUp()}
-			onmouseleave={() => visualizer.handleCanvasMouseUp()}
-			class="h-full w-full {state.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
+			onmousedown={(e) => controller.handleCanvasPointerDown(e)}
+			onmousemove={(e) => controller.handleCanvasPointerMove(e)}
+			onmouseup={() => controller.handleCanvasPointerUp()}
+			onmouseleave={() => controller.handleCanvasPointerUp()}
+			class="h-full w-full {appState.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
 		></canvas>
 	</div>
 </main>
