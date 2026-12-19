@@ -8,6 +8,7 @@ export {
 } from './color';
 export * from './dsp/spectrum';
 export * from './geometry';
-export { CircleDragController } from './interaction/circle-drag-controller';
+export { CircleDragController, getCursorForHandle } from './interaction/circle-drag-controller';
+export * from './presets';
 export * from './types';
 export { VisualizerController } from './visualizer-controller';

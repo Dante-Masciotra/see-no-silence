@@ -93,4 +93,20 @@ describe('geometry', () => {
 		expect(isPointWithinRadius(405, 200, handles.center, 12)).toBe(true);
 		expect(isPointWithinRadius(420, 200, handles.center, 12)).toBe(false);
 	});
+
+	it('offsets overlapping start and end handles radially when start ≈ end (0°/360°)', () => {
+		const metrics = getCircleMetrics(800, 600, {
+			centerX: 0.5,
+			centerY: 0.5,
+			innerRadius: 0.2,
+			outerRadius: 0.45
+		});
+
+		const handles = getHandlePositions(metrics, { startAngle: 0, endAngle: 360 });
+		// Start pushed outward, end pulled inward so they do not stack on the exact same pixel
+		expect(handles.start.y).toBeLessThan(handles.end.y);
+		expect(
+			Math.hypot(handles.start.x - handles.end.x, handles.start.y - handles.end.y)
+		).toBeGreaterThan(20);
+	});
 });

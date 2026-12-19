@@ -2,10 +2,17 @@ import { AudioEngine } from './audio-engine';
 import { buildBarColorLut, type BarColorEntry } from './color';
 import { EnvelopeFollower, SlowAgc, SpectrumBandSampler } from './dsp/spectrum';
 import { clamp, getLogicalCanvasPoint } from './geometry';
-import { CircleDragController } from './interaction/circle-drag-controller';
+import { CircleDragController, getCursorForHandle } from './interaction/circle-drag-controller';
 import { clearCanvas, renderCircularBars } from './renderer/circular-bar';
 import { renderEditOverlay } from './renderer/edit-overlay';
-import type { CanvasViewport, CircleConfig, DragHandleType, VisualizerMode } from './types';
+import type {
+	AudioSourceType,
+	CanvasViewport,
+	CircleConfig,
+	DragHandleType,
+	EditPreviewMode,
+	VisualizerMode
+} from './types';
 
 interface ColorLutCacheEntry {
 	key: string;
@@ -22,6 +29,10 @@ export interface VisualizerCallbacks {
 	getCircles: () => readonly CircleConfig[];
 	getSelectedCircleId: () => string;
 	onCircleChange?: (circleId: string, patch: Partial<CircleConfig>) => void;
+	onSelectCircle?: (circleId: string) => void;
+	onCursorChange?: (cursor: string) => void;
+	onTimeUpdate?: (currentTime: number, duration: number) => void;
+	onMetadataLoaded?: (duration: number) => void;
 	onEnded?: () => void;
 	onError?: (error: unknown) => void;
 }
@@ -36,6 +47,10 @@ export class VisualizerController {
 	private ctx: CanvasRenderingContext2D | null = null;
 	private viewport: CanvasViewport = { width: 0, height: 0, dpr: 1 };
 	private mode: VisualizerMode = 'idle';
+	private editOverlayEnabled = false;
+	private editPreviewMode: EditPreviewMode = 'live';
+	private reducedMotion = false;
+	private hoveredHandle: DragHandleType | null = null;
 	private frameId: number | null = null;
 	private lastFrameTime: number | null = null;
 
@@ -43,22 +58,31 @@ export class VisualizerController {
 	private colorLutCache = new Map<string, ColorLutCacheEntry>();
 	private previewFullBuffer = new Float32Array(0);
 	private previewWaveBuffer = new Float32Array(0);
+	private idleRestingBuffer = new Float32Array(0);
 
 	constructor(callbacks: VisualizerCallbacks, audioEngine = new AudioEngine()) {
 		this.callbacks = callbacks;
 		this.audioEngine = audioEngine;
 		this.audioEngine.onEnded = () => {
-			if (this.hasActiveEnvelopeEnergy()) {
+			if (this.editOverlayEnabled) {
+				this.mode = 'editing';
+			} else if (this.hasActiveEnvelopeEnergy()) {
 				this.mode = 'fading';
 			} else {
 				this.stopLoop();
 				this.mode = 'idle';
-				this.clear();
+				this.renderIdleFrame();
 			}
 			this.callbacks.onEnded?.();
 		};
 		this.audioEngine.onError = (error) => {
 			this.callbacks.onError?.(error);
+		};
+		this.audioEngine.onTimeUpdate = (currentTime, duration) => {
+			this.callbacks.onTimeUpdate?.(currentTime, duration);
+		};
+		this.audioEngine.onMetadataLoaded = (duration) => {
+			this.callbacks.onMetadataLoaded?.(duration);
 		};
 	}
 
@@ -66,8 +90,27 @@ export class VisualizerController {
 		return this.mode;
 	}
 
+	get sourceType(): AudioSourceType {
+		return this.audioEngine.sourceType;
+	}
+
 	get isDragging(): boolean {
 		return this.dragController.isDragging;
+	}
+
+	get isEditOverlayEnabled(): boolean {
+		return this.editOverlayEnabled;
+	}
+
+	setReducedMotion(enabled: boolean): void {
+		this.reducedMotion = enabled;
+		if (this.mode === 'idle') {
+			this.renderIdleFrame();
+		}
+	}
+
+	setEditPreviewMode(previewMode: EditPreviewMode): void {
+		this.editPreviewMode = previewMode;
 	}
 
 	setCanvas(canvas: HTMLCanvasElement | null): void {
@@ -76,6 +119,9 @@ export class VisualizerController {
 		this.ctx = canvas ? canvas.getContext('2d') : null;
 		if (canvas && this.viewport.width > 0 && this.viewport.height > 0) {
 			this.applyCanvasSize();
+			if (this.mode === 'idle') {
+				this.renderIdleFrame();
+			}
 		}
 	}
 
@@ -96,22 +142,95 @@ export class VisualizerController {
 		this.applyCanvasSize();
 
 		if (this.mode === 'idle') {
-			this.clear();
+			this.renderIdleFrame();
 		}
 	}
 
-	async loadFile(file: File): Promise<boolean> {
-		this.stopLoop();
-		this.dragController.endDrag();
+	notifySceneChanged(): void {
+		if (this.mode === 'idle') {
+			this.renderIdleFrame();
+		}
+	}
+
+	async loadFile(file: File, autoPlay = false): Promise<boolean> {
 		this.resetDspState();
-		this.mode = 'idle';
-		this.clear();
-		return this.audioEngine.loadFile(file);
+		const loaded = await this.audioEngine.loadFile(file);
+		if (!loaded) return false;
+
+		if (autoPlay) {
+			const started = await this.audioEngine.play();
+			if (started) {
+				this.mode = 'playing';
+				this.startLoop();
+				return true;
+			}
+		}
+
+		if (this.editOverlayEnabled) {
+			this.mode = 'editing';
+			this.startLoop();
+		} else {
+			this.stopLoop();
+			this.mode = 'idle';
+			this.renderIdleFrame();
+		}
+		return true;
+	}
+
+	async loadDemo(url: string, autoPlay = true): Promise<boolean> {
+		this.resetDspState();
+		const loaded = await this.audioEngine.loadUrl(url, 'demo');
+		if (!loaded) return false;
+
+		if (autoPlay) {
+			const started = await this.audioEngine.play();
+			if (started) {
+				this.mode = 'playing';
+				this.startLoop();
+				return true;
+			}
+		}
+
+		if (this.editOverlayEnabled) {
+			this.mode = 'editing';
+			this.startLoop();
+		} else {
+			this.stopLoop();
+			this.mode = 'idle';
+			this.renderIdleFrame();
+		}
+		return true;
+	}
+
+	async startMicrophone(): Promise<boolean> {
+		this.resetDspState();
+		const started = await this.audioEngine.startMicrophone();
+		if (!started) return false;
+
+		this.mode = 'playing';
+		this.startLoop();
+		return true;
+	}
+
+	stopMicrophone(): void {
+		this.audioEngine.stopMicrophone();
+		if (this.editOverlayEnabled) {
+			this.mode = 'editing';
+			this.startLoop();
+		} else if (this.hasActiveEnvelopeEnergy()) {
+			this.mode = 'fading';
+			this.startLoop();
+		} else {
+			this.stopLoop();
+			this.mode = 'idle';
+			this.renderIdleFrame();
+		}
 	}
 
 	async togglePlayback(): Promise<boolean> {
-		if (this.mode === 'editing') {
-			this.exitEditMode();
+		if (this.audioEngine.isMicActive) {
+			this.stopMicrophone();
+			return false;
 		}
 
 		const isPlaying = await this.audioEngine.togglePlayback();
@@ -122,13 +241,16 @@ export class VisualizerController {
 			return true;
 		}
 
-		if (this.hasActiveEnvelopeEnergy()) {
+		if (this.editOverlayEnabled) {
+			this.mode = 'editing';
+			this.startLoop();
+		} else if (this.hasActiveEnvelopeEnergy()) {
 			this.mode = 'fading';
 			this.startLoop();
 		} else {
 			this.stopLoop();
 			this.mode = 'idle';
-			this.clear();
+			this.renderIdleFrame();
 		}
 
 		return false;
@@ -136,52 +258,147 @@ export class VisualizerController {
 
 	stopPlayback(): void {
 		this.audioEngine.stopPlayback();
-		if (this.mode === 'playing' || this.mode === 'fading') {
+		if (!this.editOverlayEnabled && (this.mode === 'playing' || this.mode === 'fading')) {
 			this.stopLoop();
 			this.resetDspState();
 			this.mode = 'idle';
-			this.clear();
+			this.renderIdleFrame();
+		} else if (this.editOverlayEnabled) {
+			this.mode = 'editing';
+			this.startLoop();
 		}
 	}
 
+	seek(seconds: number): void {
+		this.audioEngine.seek(seconds);
+	}
+
+	setVolume(value: number): void {
+		this.audioEngine.setVolume(value);
+	}
+
+	setMuted(muted: boolean): void {
+		this.audioEngine.setMuted(muted);
+	}
+
+	setLoop(loop: boolean): void {
+		this.audioEngine.setLoop(loop);
+	}
+
 	enterEditMode(): void {
-		this.audioEngine.stopPlayback();
-		this.mode = 'editing';
+		this.editOverlayEnabled = true;
+		if (this.mode !== 'playing') {
+			this.mode = 'editing';
+		}
 		this.startLoop();
 	}
 
 	exitEditMode(): void {
+		this.editOverlayEnabled = false;
+		this.hoveredHandle = null;
 		this.dragController.endDrag();
+		this.callbacks.onCursorChange?.('default');
+
 		if (this.mode === 'editing') {
 			this.stopLoop();
 			this.mode = 'idle';
-			this.clear();
+			this.renderIdleFrame();
 		}
 	}
 
-	handleCanvasPointerDown(event: MouseEvent): DragHandleType | null {
-		if (this.mode !== 'editing' || !this.canvas) return null;
-		const selected = this.getSelectedCircle();
-		if (!selected) return null;
+	handleCanvasPointerDown(event: PointerEvent | MouseEvent): DragHandleType | null {
+		if (!this.editOverlayEnabled || !this.canvas) return null;
 
 		const point = getLogicalCanvasPoint(this.canvas, event.clientX, event.clientY);
-		return this.dragController.startDrag(point.x, point.y, selected, this.viewport);
-	}
-
-	handleCanvasPointerMove(event: MouseEvent): void {
-		if (this.mode !== 'editing' || !this.canvas || !this.dragController.isDragging) return;
 		const selected = this.getSelectedCircle();
-		if (!selected) return;
 
-		const point = getLogicalCanvasPoint(this.canvas, event.clientX, event.clientY);
-		const patch = this.dragController.updateDrag(point.x, point.y, selected, this.viewport);
-		if (patch) {
-			this.callbacks.onCircleChange?.(selected.id, patch);
+		if (selected) {
+			const handle = this.dragController.startDrag(point.x, point.y, selected, this.viewport);
+			if (handle) {
+				this.hoveredHandle = handle;
+				this.callbacks.onCursorChange?.(getCursorForHandle(handle, true));
+				if ('pointerId' in event && typeof this.canvas.setPointerCapture === 'function') {
+					try {
+						this.canvas.setPointerCapture(event.pointerId);
+					} catch {
+						// Ignore synthetic pointer events without active pointerId
+					}
+				}
+				return handle;
+			}
 		}
+
+		// Click-to-select another circle directly on the canvas
+		const hitCircle = this.dragController.findCircleAtPoint(
+			point.x,
+			point.y,
+			this.callbacks.getCircles(),
+			this.viewport
+		);
+		if (hitCircle && hitCircle.id !== selected?.id) {
+			this.callbacks.onSelectCircle?.(hitCircle.id);
+		}
+
+		return null;
 	}
 
-	handleCanvasPointerUp(): void {
+	handleCanvasPointerMove(event: PointerEvent | MouseEvent): void {
+		if (!this.editOverlayEnabled || !this.canvas) return;
+
+		const point = getLogicalCanvasPoint(this.canvas, event.clientX, event.clientY);
+		const selected = this.getSelectedCircle();
+
+		if (this.dragController.isDragging && selected) {
+			const patch = this.dragController.updateDrag(
+				point.x,
+				point.y,
+				selected,
+				this.viewport,
+				event.shiftKey
+			);
+			if (patch) {
+				this.callbacks.onCircleChange?.(selected.id, patch);
+			}
+			return;
+		}
+
+		const nextHover = selected
+			? this.dragController.hitTestHandle(point.x, point.y, selected, this.viewport)
+			: null;
+		this.hoveredHandle = nextHover;
+
+		const overOtherCircle =
+			!nextHover &&
+			Boolean(
+				this.dragController.findCircleAtPoint(
+					point.x,
+					point.y,
+					this.callbacks.getCircles(),
+					this.viewport
+				)
+			);
+		this.callbacks.onCursorChange?.(getCursorForHandle(nextHover, false, overOtherCircle));
+	}
+
+	handleCanvasPointerUp(event?: PointerEvent | MouseEvent): void {
+		if (
+			event &&
+			'pointerId' in event &&
+			this.canvas &&
+			typeof this.canvas.releasePointerCapture === 'function'
+		) {
+			try {
+				if (this.canvas.hasPointerCapture(event.pointerId)) {
+					this.canvas.releasePointerCapture(event.pointerId);
+				}
+			} catch {
+				// Ignore if not captured
+			}
+		}
 		this.dragController.endDrag();
+		if (this.editOverlayEnabled) {
+			this.callbacks.onCursorChange?.(getCursorForHandle(this.hoveredHandle, false));
+		}
 	}
 
 	clear(): void {
@@ -190,9 +407,27 @@ export class VisualizerController {
 		clearCanvas(this.ctx, this.viewport);
 	}
 
+	renderIdleFrame(): void {
+		if (!this.ctx || this.viewport.width <= 0 || this.viewport.height <= 0) return;
+		const ctx = this.ctx;
+		const circles = this.callbacks.getCircles();
+
+		ctx.setTransform(this.viewport.dpr, 0, 0, this.viewport.dpr, 0, 0);
+		clearCanvas(ctx, this.viewport);
+
+		for (const circle of circles) {
+			const sampleCount = this.getSampleBarCount(circle);
+			const resting = this.getIdleRestingBuffer(sampleCount);
+			const lut = this.getColorLut(circle, sampleCount);
+			renderCircularBars(ctx, this.viewport, circle, resting, lut, undefined, { glow: false });
+		}
+	}
+
 	destroy(): void {
 		this.stopLoop();
 		this.dragController.endDrag();
+		this.editOverlayEnabled = false;
+		this.hoveredHandle = null;
 		this.mode = 'idle';
 		this.audioEngine.destroy();
 		this.clear();
@@ -223,7 +458,7 @@ export class VisualizerController {
 		if (this.frameId !== null) return;
 		this.lastFrameTime = null;
 		const tick = (timestamp: number) => {
-			if (this.mode === 'idle') {
+			if (this.mode === 'idle' && !this.editOverlayEnabled) {
 				this.frameId = null;
 				this.lastFrameTime = null;
 				return;
@@ -257,12 +492,24 @@ export class VisualizerController {
 		clearCanvas(ctx, this.viewport);
 		this.pruneCaches(circles);
 
-		if (this.mode === 'playing') {
+		const useLiveAudio =
+			this.mode === 'playing' && (!this.editOverlayEnabled || this.editPreviewMode === 'live');
+
+		if (useLiveAudio) {
 			this.renderPlayingFrame(ctx, circles, dt);
+			if (this.editOverlayEnabled) {
+				const selected = this.getSelectedCircle();
+				if (selected) {
+					renderEditOverlay(ctx, this.viewport, selected, {
+						hoveredHandle: this.hoveredHandle,
+						activeHandle: this.dragController.activeHandle
+					});
+				}
+			}
+		} else if (this.editOverlayEnabled) {
+			this.renderEditingPreviewFrame(ctx, circles, timestamp);
 		} else if (this.mode === 'fading') {
 			this.renderFadingFrame(ctx, circles, dt);
-		} else if (this.mode === 'editing') {
-			this.renderEditingFrame(ctx, circles, timestamp);
 		}
 	}
 
@@ -274,6 +521,7 @@ export class VisualizerController {
 		const fftDb = this.audioEngine.readFloatFrequencyData();
 		if (!fftDb) return;
 		const sampleRate = this.audioEngine.sampleRate;
+		const glow = !this.reducedMotion;
 
 		for (const circle of circles) {
 			const sampleCount = this.getSampleBarCount(circle);
@@ -289,7 +537,9 @@ export class VisualizerController {
 			dsp.envelope.update(dsp.rawBuffer, dt);
 
 			const lut = this.getColorLut(circle, sampleCount);
-			renderCircularBars(ctx, this.viewport, circle, dsp.envelope.values, lut, dsp.envelope.peaks);
+			renderCircularBars(ctx, this.viewport, circle, dsp.envelope.values, lut, dsp.envelope.peaks, {
+				glow
+			});
 		}
 	}
 
@@ -299,6 +549,7 @@ export class VisualizerController {
 		dt: number
 	): void {
 		let anyRemaining = false;
+		const glow = !this.reducedMotion;
 
 		for (const circle of circles) {
 			const sampleCount = this.getSampleBarCount(circle);
@@ -307,23 +558,25 @@ export class VisualizerController {
 				anyRemaining = true;
 			}
 			const lut = this.getColorLut(circle, sampleCount);
-			renderCircularBars(ctx, this.viewport, circle, dsp.envelope.values, lut, dsp.envelope.peaks);
+			renderCircularBars(ctx, this.viewport, circle, dsp.envelope.values, lut, dsp.envelope.peaks, {
+				glow
+			});
 		}
 
 		if (!anyRemaining) {
 			this.stopLoop();
 			this.mode = 'idle';
-			clearCanvas(ctx, this.viewport);
+			this.renderIdleFrame();
 		}
 	}
 
-	private renderEditingFrame(
+	private renderEditingPreviewFrame(
 		ctx: CanvasRenderingContext2D,
 		circles: readonly CircleConfig[],
 		timestamp: number
 	): void {
 		const selectedId = this.callbacks.getSelectedCircleId();
-		const phase = timestamp / 1000;
+		const phase = this.reducedMotion ? 0 : timestamp / 1000;
 		let selectedCircle: CircleConfig | null = null;
 
 		for (const circle of circles) {
@@ -336,15 +589,20 @@ export class VisualizerController {
 			}
 
 			const wave = this.getPreviewWaveBuffer(sampleCount, phase);
-			renderCircularBars(ctx, this.viewport, circle, wave, lut);
+			renderCircularBars(ctx, this.viewport, circle, wave, lut, undefined, { glow: false });
 		}
 
 		if (selectedCircle) {
 			const sampleCount = this.getSampleBarCount(selectedCircle);
 			const full = this.getPreviewFullBuffer(sampleCount);
 			const lut = this.getColorLut(selectedCircle, sampleCount);
-			renderCircularBars(ctx, this.viewport, selectedCircle, full, lut);
-			renderEditOverlay(ctx, this.viewport, selectedCircle);
+			renderCircularBars(ctx, this.viewport, selectedCircle, full, lut, undefined, {
+				glow: !this.reducedMotion
+			});
+			renderEditOverlay(ctx, this.viewport, selectedCircle, {
+				hoveredHandle: this.hoveredHandle,
+				activeHandle: this.dragController.activeHandle
+			});
 		}
 	}
 
@@ -396,7 +654,11 @@ export class VisualizerController {
 	private getPreviewFullBuffer(barCount: number): Float32Array {
 		if (this.previewFullBuffer.length !== barCount) {
 			this.previewFullBuffer = new Float32Array(barCount);
-			this.previewFullBuffer.fill(1);
+			for (let i = 0; i < barCount; i++) {
+				// Gentle sculpted wave so users see bar contrast while inspecting max reach
+				this.previewFullBuffer[i] =
+					0.65 + 0.35 * Math.sin((i / Math.max(1, barCount)) * Math.PI * 2);
+			}
 		}
 		return this.previewFullBuffer;
 	}
@@ -406,9 +668,17 @@ export class VisualizerController {
 			this.previewWaveBuffer = new Float32Array(barCount);
 		}
 		for (let i = 0; i < barCount; i++) {
-			this.previewWaveBuffer[i] = Math.sin(i / 8 + phase * 1.4) * 0.35 + 0.5;
+			this.previewWaveBuffer[i] = Math.sin(i / 8 + phase * 1.4) * 0.25 + 0.4;
 		}
 		return this.previewWaveBuffer;
+	}
+
+	private getIdleRestingBuffer(barCount: number): Float32Array {
+		if (this.idleRestingBuffer.length !== barCount) {
+			this.idleRestingBuffer = new Float32Array(barCount);
+			this.idleRestingBuffer.fill(0.08);
+		}
+		return this.idleRestingBuffer;
 	}
 
 	private pruneCaches(circles: readonly CircleConfig[]): void {

@@ -13,12 +13,21 @@ const MIN_BAR_HEIGHT_PX = 2.5;
 const PEAK_CAP_THICKNESS_PX = 2.5;
 const PEAK_CAP_GAP_PX = 3;
 
-export function clearCanvas(
-	ctx: CanvasRenderingContext2D,
-	viewport: CanvasViewport,
-	fillStyle = '#000'
-): void {
-	ctx.fillStyle = fillStyle;
+export function clearCanvas(ctx: CanvasRenderingContext2D, viewport: CanvasViewport): void {
+	const cx = viewport.width * 0.5;
+	const cy = viewport.height * 0.5;
+	const radius = Math.max(viewport.width, viewport.height) * 0.72;
+
+	if (typeof ctx.createRadialGradient === 'function' && radius > 0) {
+		const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+		bg.addColorStop(0, '#0d101f');
+		bg.addColorStop(0.55, '#060711');
+		bg.addColorStop(1, '#020206');
+		ctx.fillStyle = bg;
+	} else {
+		ctx.fillStyle = '#05060d';
+	}
+
 	ctx.fillRect(0, 0, viewport.width, viewport.height);
 }
 
@@ -39,7 +48,8 @@ export function renderCircularBars(
 	circle: CircleConfig,
 	values: ArrayLike<number>,
 	colorLut: readonly BarColorEntry[],
-	peaks?: ArrayLike<number>
+	peaks?: ArrayLike<number>,
+	options?: { glow?: boolean }
 ): void {
 	if (viewport.width <= 0 || viewport.height <= 0) return;
 
@@ -61,6 +71,7 @@ export function renderCircularBars(
 	const supportsRoundRect = typeof ctx.roundRect === 'function';
 	const useMirror = circle.symmetry === 'mirror';
 	const drawPeaks = Boolean(circle.showPeaks && peaks && peaks.length > 0);
+	const useGlow = options?.glow ?? false;
 
 	ctx.save();
 	ctx.translate(metrics.cx, metrics.cy);
@@ -78,7 +89,14 @@ export function renderCircularBars(
 		const entry = colorLut[colorIndex];
 
 		if (entry) {
-			ctx.fillStyle = formatBarFillStyle(entry, amplitude);
+			const fill = formatBarFillStyle(entry, amplitude);
+			ctx.fillStyle = fill;
+			if (useGlow && amplitude > 0.35) {
+				ctx.shadowColor = fill;
+				ctx.shadowBlur = 10 * amplitude;
+			} else if (useGlow) {
+				ctx.shadowBlur = 0;
+			}
 		}
 
 		ctx.beginPath();
@@ -94,6 +112,7 @@ export function renderCircularBars(
 			if (peakAmp > 0.02) {
 				const peakHeight = peakAmp * maxBarHeight;
 				if (peakHeight > barHeight + PEAK_CAP_GAP_PX) {
+					if (useGlow) ctx.shadowBlur = 0;
 					ctx.fillStyle = formatPeakFillStyle(entry, peakAmp);
 					ctx.beginPath();
 					const capX = metrics.innerRadiusPx + peakHeight;
