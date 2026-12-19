@@ -2,6 +2,12 @@ export type VisualizerMode = 'idle' | 'playing' | 'fading' | 'editing';
 
 export type DragHandleType = 'center' | 'resizeOuter' | 'resizeInner' | 'start' | 'end';
 
+export type FrequencyBandPreset = 'full' | 'bass' | 'mids' | 'highs';
+
+export type FrequencyScale = 'log' | 'mel';
+
+export type SymmetryMode = 'none' | 'mirror';
+
 export interface CanvasViewport {
 	width: number;
 	height: number;
@@ -23,6 +29,9 @@ export interface CircleConfig {
 	centerX: number; // 0..1 (fraction of viewport width)
 	centerY: number; // 0..1 (fraction of viewport height)
 	colors: string[];
+	frequencyBand: FrequencyBandPreset;
+	symmetry: SymmetryMode;
+	showPeaks: boolean;
 }
 
 export const MIN_INNER_RADIUS = 0.05;
@@ -58,11 +67,14 @@ export function createDefaultCircle(existingCount = 0): CircleConfig {
 		id: createCircleId(),
 		startAngle: 0,
 		endAngle: 360,
-		barCount: 128,
+		barCount: 96,
 		outerRadius: 0.45,
 		innerRadius: 0.2,
 		centerX: position.x,
 		centerY: position.y,
-		colors: []
+		colors: [],
+		frequencyBand: 'full',
+		symmetry: 'none',
+		showPeaks: false
 	};
 }

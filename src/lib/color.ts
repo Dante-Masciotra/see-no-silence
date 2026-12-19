@@ -70,20 +70,51 @@ export function rgbToHsl(rgb: RgbColor): HslColor {
 	};
 }
 
+function interpolateHsl(start: HslColor, end: HslColor, t: number): BarColorEntry {
+	const startNeutral = start.s < 1;
+	const endNeutral = end.s < 1;
+
+	let h: number;
+	if (startNeutral && endNeutral) {
+		h = 0;
+	} else if (startNeutral) {
+		h = end.h;
+	} else if (endNeutral) {
+		h = start.h;
+	} else {
+		// Shortest angular path around the hue wheel avoids muddy gray midpoints
+		let deltaH = end.h - start.h;
+		if (deltaH > 180) deltaH -= 360;
+		if (deltaH < -180) deltaH += 360;
+		h = (start.h + deltaH * t + 360) % 360;
+	}
+
+	const s = start.s + (end.s - start.s) * t;
+	const l = start.l + (end.l - start.l) * t;
+
+	return {
+		h,
+		s,
+		l,
+		isNeutral: s < 1
+	};
+}
+
 export function buildBarColorLut(colors: readonly string[], barCount: number): BarColorEntry[] {
 	const count = Math.max(1, Math.round(barCount));
 	const lut: BarColorEntry[] = new Array(count);
 
 	const parsedStops = colors
 		.map((color) => hexToRgb(color))
-		.filter((rgb): rgb is RgbColor => rgb !== null);
+		.filter((rgb): rgb is RgbColor => rgb !== null)
+		.map((rgb) => rgbToHsl(rgb));
 
 	if (parsedStops.length === 0) {
 		for (let i = 0; i < count; i++) {
 			lut[i] = {
 				h: (i / count) * 360,
-				s: 85,
-				l: 52,
+				s: 88,
+				l: 54,
 				isNeutral: false
 			};
 		}
@@ -91,7 +122,7 @@ export function buildBarColorLut(colors: readonly string[], barCount: number): B
 	}
 
 	if (parsedStops.length === 1) {
-		const hsl = rgbToHsl(parsedStops[0]);
+		const hsl = parsedStops[0];
 		const entry: BarColorEntry = {
 			...hsl,
 			isNeutral: hsl.s < 1
@@ -108,19 +139,7 @@ export function buildBarColorLut(colors: readonly string[], barCount: number): B
 		const scaled = fraction * segmentCount;
 		const segmentIndex = Math.min(Math.floor(scaled), segmentCount - 1);
 		const segmentT = scaled - segmentIndex;
-
-		const start = parsedStops[segmentIndex];
-		const end = parsedStops[segmentIndex + 1];
-		const rgb: RgbColor = {
-			r: Math.round(start.r + (end.r - start.r) * segmentT),
-			g: Math.round(start.g + (end.g - start.g) * segmentT),
-			b: Math.round(start.b + (end.b - start.b) * segmentT)
-		};
-		const hsl = rgbToHsl(rgb);
-		lut[i] = {
-			...hsl,
-			isNeutral: hsl.s < 1
-		};
+		lut[i] = interpolateHsl(parsedStops[segmentIndex], parsedStops[segmentIndex + 1], segmentT);
 	}
 
 	return lut;
@@ -129,11 +148,20 @@ export function buildBarColorLut(colors: readonly string[], barCount: number): B
 export function formatBarFillStyle(entry: BarColorEntry, amplitude: number): string {
 	const amp = clamp(amplitude, 0, 1);
 	if (entry.isNeutral) {
-		const lightness = clamp(entry.l * (0.65 + amp * 0.35), 10, 98);
+		const lightness = clamp(entry.l * (0.55 + amp * 0.45), 14, 98);
 		return `hsl(0, 0%, ${lightness.toFixed(1)}%)`;
 	}
 
-	const saturation = clamp(entry.s * (0.55 + amp * 0.45), 0, 100);
-	const lightness = clamp(entry.l * (0.75 + amp * 0.35), 15, 85);
+	const saturation = clamp(entry.s * (0.65 + amp * 0.35), 0, 100);
+	const lightness = clamp(entry.l * (0.65 + amp * 0.48), 16, 86);
 	return `hsl(${entry.h.toFixed(1)}, ${saturation.toFixed(1)}%, ${lightness.toFixed(1)}%)`;
+}
+
+export function formatPeakFillStyle(entry: BarColorEntry, peakAmplitude: number): string {
+	const alpha = clamp(0.25 + peakAmplitude * 0.75, 0.25, 1);
+	if (entry.isNeutral) {
+		return `hsla(0, 0%, 96%, ${alpha.toFixed(2)})`;
+	}
+	const lightness = clamp(entry.l + 22, 62, 92);
+	return `hsla(${entry.h.toFixed(1)}, ${Math.min(100, entry.s + 10).toFixed(1)}%, ${lightness.toFixed(1)}%, ${alpha.toFixed(2)})`;
 }
