@@ -7,7 +7,12 @@ function createMockCanvas() {
 	const ctx = {
 		fillStyle: '#000',
 		strokeStyle: '#000',
+		shadowColor: '',
+		shadowBlur: 0,
 		lineWidth: 1,
+		font: '',
+		textAlign: 'center',
+		textBaseline: 'middle',
 		setTransform: vi.fn(),
 		fillRect: vi.fn(),
 		save: vi.fn(),
@@ -15,11 +20,16 @@ function createMockCanvas() {
 		translate: vi.fn(),
 		rotate: vi.fn(),
 		beginPath: vi.fn(),
+		moveTo: vi.fn(),
+		lineTo: vi.fn(),
 		roundRect: vi.fn(),
 		rect: vi.fn(),
 		arc: vi.fn(),
 		fill: vi.fn(),
-		stroke: vi.fn()
+		stroke: vi.fn(),
+		setLineDash: vi.fn(),
+		fillText: vi.fn(),
+		measureText: vi.fn(() => ({ width: 50 }))
 	};
 
 	const canvas = {
@@ -35,7 +45,7 @@ function createMockCanvas() {
 	};
 }
 
-describe('VisualizerController lifecycle & DSP integration', () => {
+describe('VisualizerController lifecycle, DSP, and edit-while-playing', () => {
 	let rafQueue: Map<number, FrameRequestCallback>;
 	let nextRafId: number;
 	let cancelSpy: ReturnType<typeof vi.fn>;
@@ -66,6 +76,8 @@ describe('VisualizerController lifecycle & DSP integration', () => {
 		const circles: CircleConfig[] = [createDefaultCircle(0), createDefaultCircle(1)];
 		const mockEngine = {
 			sampleRate: 48000,
+			sourceType: 'none',
+			isMicActive: false,
 			onEnded: undefined as (() => void) | undefined,
 			onError: undefined as ((e: unknown) => void) | undefined,
 			stopPlayback: vi.fn(),
@@ -96,7 +108,8 @@ describe('VisualizerController lifecycle & DSP integration', () => {
 		cb(1000);
 
 		expect(ctx.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0);
-		expect(ctx.arc).toHaveBeenCalledTimes(5);
+		// 2 dashed guide rings + 5 edit handles = 7 arcs
+		expect(ctx.arc).toHaveBeenCalledTimes(7);
 		expect(rafQueue.size).toBe(1);
 
 		controller.destroy();
@@ -105,22 +118,26 @@ describe('VisualizerController lifecycle & DSP integration', () => {
 		expect(mockEngine.destroy).toHaveBeenCalledTimes(1);
 	});
 
-	it('renders DSP frames during playback and fades cleanly to idle when audio ends', async () => {
+	it('allows editing while live audio continues playing and fades cleanly on audio end', async () => {
 		const circles: CircleConfig[] = [createDefaultCircle(0)];
 		const onEnded = vi.fn();
 		const fftDb = new Float32Array(2048).fill(-20);
 
 		const mockEngine = {
 			sampleRate: 48000,
+			sourceType: 'demo',
+			isMicActive: false,
 			onEnded: undefined as (() => void) | undefined,
 			onError: undefined as ((e: unknown) => void) | undefined,
 			readFloatFrequencyData: vi.fn(() => fftDb),
+			loadUrl: vi.fn(async () => true),
+			play: vi.fn(async () => true),
 			togglePlayback: vi.fn(async () => true),
 			stopPlayback: vi.fn(),
 			destroy: vi.fn()
 		} as unknown as AudioEngine;
 
-		const { canvas } = createMockCanvas();
+		const { canvas, ctx } = createMockCanvas();
 		const controller = new VisualizerController(
 			{
 				getCircles: () => circles,
@@ -133,22 +150,27 @@ describe('VisualizerController lifecycle & DSP integration', () => {
 		controller.setCanvas(canvas);
 		controller.setViewport(400, 400, 1);
 
-		const playing = await controller.togglePlayback();
-		expect(playing).toBe(true);
+		const loaded = await controller.loadDemo('/audio/dantes-beatz.wav', true);
+		expect(loaded).toBe(true);
 		expect(controller.currentMode).toBe('playing');
-		expect(rafQueue.size).toBe(1);
 
-		// Pump one playing frame so envelopes charge up
+		// Entering edit mode while playing keeps live audio running and overlays handles
+		controller.enterEditMode();
+		expect(controller.currentMode).toBe('playing');
+		expect(controller.isEditOverlayEnabled).toBe(true);
+
 		const [firstId, firstCb] = Array.from(rafQueue.entries())[0];
 		rafQueue.delete(firstId);
 		firstCb(100);
+		expect(mockEngine.readFloatFrequencyData).toHaveBeenCalledTimes(1);
+		expect(ctx.arc).toHaveBeenCalledTimes(7);
 
-		// Simulate audio ended event -> transitions to smooth fade-out
+		// Exit edit mode, then end playback -> transitions to fading -> idle
+		controller.exitEditMode();
 		mockEngine.onEnded?.();
 		expect(onEnded).toHaveBeenCalledTimes(1);
 		expect(controller.currentMode).toBe('fading');
 
-		// Pump fading frames until envelopes decay to idle and stop the rAF loop
 		let time = 116;
 		for (let i = 0; i < 200 && rafQueue.size > 0; i++) {
 			const [id, cb] = Array.from(rafQueue.entries())[0];

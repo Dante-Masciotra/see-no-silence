@@ -1,0 +1,189 @@
+import { createCircleId, type CircleConfig } from './types';
+
+export interface ColorPalettePreset {
+	id: string;
+	name: string;
+	colors: string[];
+}
+
+export interface LayoutPreset {
+	id: string;
+	name: string;
+	description: string;
+	createCircles: () => CircleConfig[];
+}
+
+export const DEMO_TRACK = {
+	title: "Dante's Beatz",
+	url: '/audio/dantes-beatz.wav'
+} as const;
+
+export const COLOR_PALETTE_PRESETS: readonly ColorPalettePreset[] = [
+	{
+		id: 'spectrum',
+		name: 'Spectrum',
+		colors: []
+	},
+	{
+		id: 'cyber-cyan',
+		name: 'Cyber Cyan',
+		colors: ['#06b6d4', '#3b82f6', '#8b5cf6']
+	},
+	{
+		id: 'synth-sunset',
+		name: 'Synth Sunset',
+		colors: ['#f43f5e', '#fb923c', '#facc15']
+	},
+	{
+		id: 'ultraviolet',
+		name: 'Ultraviolet',
+		colors: ['#c084fc', '#ec4899', '#38bdf8']
+	},
+	{
+		id: 'emerald-pulse',
+		name: 'Emerald Pulse',
+		colors: ['#10b981', '#2dd4bf', '#a3e635']
+	},
+	{
+		id: 'molten-gold',
+		name: 'Molten Gold',
+		colors: ['#f59e0b', '#ef4444', '#fef08a']
+	}
+];
+
+export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
+	{
+		id: 'classic-ring',
+		name: 'Classic Ring',
+		description: 'Centered full-spectrum mirrored ring',
+		createCircles: () => [
+			{
+				id: createCircleId(),
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 96,
+				outerRadius: 0.44,
+				innerRadius: 0.2,
+				centerX: 0.5,
+				centerY: 0.5,
+				colors: ['#06b6d4', '#8b5cf6', '#ec4899'],
+				frequencyBand: 'full',
+				symmetry: 'mirror',
+				showPeaks: false
+			}
+		]
+	},
+	{
+		id: 'concentric-trio',
+		name: 'Concentric Trio',
+		description: 'Three frequency layers: bass core, mid ring, highs halo',
+		createCircles: () => [
+			{
+				id: createCircleId(),
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 36,
+				outerRadius: 0.2,
+				innerRadius: 0.08,
+				centerX: 0.5,
+				centerY: 0.5,
+				colors: ['#f43f5e', '#fb923c'],
+				frequencyBand: 'bass',
+				symmetry: 'mirror',
+				showPeaks: false
+			},
+			{
+				id: createCircleId(),
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 72,
+				outerRadius: 0.34,
+				innerRadius: 0.22,
+				centerX: 0.5,
+				centerY: 0.5,
+				colors: ['#8b5cf6', '#ec4899', '#38bdf8'],
+				frequencyBand: 'mids',
+				symmetry: 'mirror',
+				showPeaks: false
+			},
+			{
+				id: createCircleId(),
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 96,
+				outerRadius: 0.47,
+				innerRadius: 0.36,
+				centerX: 0.5,
+				centerY: 0.5,
+				colors: ['#06b6d4', '#34d399'],
+				frequencyBand: 'highs',
+				symmetry: 'mirror',
+				showPeaks: false
+			}
+		]
+	},
+	{
+		id: 'twin-arcs',
+		name: 'Twin Orbits',
+		description: 'Balanced left and right rings',
+		createCircles: () => [
+			{
+				id: createCircleId(),
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 64,
+				outerRadius: 0.34,
+				innerRadius: 0.14,
+				centerX: 0.31,
+				centerY: 0.5,
+				colors: ['#06b6d4', '#3b82f6'],
+				frequencyBand: 'bass',
+				symmetry: 'mirror',
+				showPeaks: false
+			},
+			{
+				id: createCircleId(),
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 64,
+				outerRadius: 0.34,
+				innerRadius: 0.14,
+				centerX: 0.69,
+				centerY: 0.5,
+				colors: ['#ec4899', '#fb923c'],
+				frequencyBand: 'highs',
+				symmetry: 'mirror',
+				showPeaks: false
+			}
+		]
+	},
+	{
+		id: 'horizon-arc',
+		name: 'Horizon Arc',
+		description: 'Wide panoramic semicircle rising from the stage floor',
+		createCircles: () => [
+			{
+				id: createCircleId(),
+				startAngle: 270,
+				endAngle: 90,
+				barCount: 96,
+				outerRadius: 0.58,
+				innerRadius: 0.24,
+				centerX: 0.5,
+				centerY: 0.78,
+				colors: ['#f43f5e', '#fb923c', '#facc15'],
+				frequencyBand: 'full',
+				symmetry: 'mirror',
+				showPeaks: false
+			}
+		]
+	}
+];
+
+export function formatTime(seconds: number): string {
+	if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+	const total = Math.floor(seconds);
+	const mins = Math.floor(total / 60);
+	const secs = total % 60;
+	return `${mins}:${secs.toString().padStart(2, '0')}`;
+}

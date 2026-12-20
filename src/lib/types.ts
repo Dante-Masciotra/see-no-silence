@@ -1,5 +1,9 @@
 export type VisualizerMode = 'idle' | 'playing' | 'fading' | 'editing';
 
+export type AudioSourceType = 'none' | 'file' | 'demo' | 'mic';
+
+export type EditPreviewMode = 'live' | 'wave';
+
 export type DragHandleType = 'center' | 'resizeOuter' | 'resizeInner' | 'start' | 'end';
 
 export type FrequencyBandPreset = 'full' | 'bass' | 'mids' | 'highs';
@@ -40,7 +44,8 @@ export const MAX_OUTER_RADIUS = 0.8;
 export const MIN_RING_GAP = 0.05;
 export const MIN_BAR_COUNT = 8;
 export const MAX_BAR_COUNT = 128;
-export const HANDLE_RADIUS_PX = 12;
+export const HANDLE_VISUAL_RADIUS_PX = 10;
+export const HANDLE_HIT_RADIUS_PX = 22;
 
 const DEFAULT_CIRCLE_POSITIONS: readonly Point2D[] = [
 	{ x: 0.5, y: 0.5 },
@@ -68,13 +73,13 @@ export function createDefaultCircle(existingCount = 0): CircleConfig {
 		startAngle: 0,
 		endAngle: 360,
 		barCount: 96,
-		outerRadius: 0.45,
+		outerRadius: 0.44,
 		innerRadius: 0.2,
 		centerX: position.x,
 		centerY: position.y,
 		colors: [],
 		frequencyBand: 'full',
-		symmetry: 'none',
+		symmetry: 'mirror',
 		showPeaks: false
 	};
 }

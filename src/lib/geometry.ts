@@ -18,6 +18,9 @@ export interface CircleMetrics {
 	outerRadiusPx: number;
 }
 
+const ANGLE_OVERLAP_THRESHOLD_DEG = 12;
+const ANGLE_OVERLAP_OFFSET_PX = 14;
+
 export function clamp(value: number, min: number, max: number): number {
 	return Math.max(min, Math.min(max, value));
 }
@@ -114,6 +117,15 @@ export function getHandlePositions(
 	const outerResizeAngle = (-3 * Math.PI) / 4; // top-left
 	const innerResizeAngle = -Math.PI / 4; // top-right
 
+	const angularGap = Math.abs(normalizeAngleDelta(circle.endAngle - circle.startAngle));
+	const isOverlapping = angularGap < ANGLE_OVERLAP_THRESHOLD_DEG;
+	const startRadiusPx = isOverlapping
+		? metrics.outerRadiusPx + ANGLE_OVERLAP_OFFSET_PX
+		: metrics.outerRadiusPx;
+	const endRadiusPx = isOverlapping
+		? Math.max(metrics.innerRadiusPx + 8, metrics.outerRadiusPx - ANGLE_OVERLAP_OFFSET_PX)
+		: metrics.outerRadiusPx;
+
 	return {
 		center: { x: metrics.cx, y: metrics.cy },
 		resizeOuter: {
@@ -124,8 +136,8 @@ export function getHandlePositions(
 			x: metrics.cx + Math.cos(innerResizeAngle) * metrics.innerRadiusPx,
 			y: metrics.cy + Math.sin(innerResizeAngle) * metrics.innerRadiusPx
 		},
-		start: getPointOnCircle(metrics.cx, metrics.cy, metrics.outerRadiusPx, circle.startAngle),
-		end: getPointOnCircle(metrics.cx, metrics.cy, metrics.outerRadiusPx, circle.endAngle)
+		start: getPointOnCircle(metrics.cx, metrics.cy, startRadiusPx, circle.startAngle),
+		end: getPointOnCircle(metrics.cx, metrics.cy, endRadiusPx, circle.endAngle)
 	};
 }
 
@@ -136,6 +148,11 @@ export function isPointWithinRadius(
 	radius: number
 ): boolean {
 	return Math.hypot(x - target.x, y - target.y) <= radius;
+}
+
+export function isPointInCircleRing(x: number, y: number, metrics: CircleMetrics): boolean {
+	const dist = Math.hypot(x - metrics.cx, y - metrics.cy);
+	return dist >= Math.max(0, metrics.innerRadiusPx - 12) && dist <= metrics.outerRadiusPx + 12;
 }
 
 export function getLogicalCanvasPoint(

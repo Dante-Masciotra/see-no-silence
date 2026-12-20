@@ -62,5 +62,36 @@ describe('CircleDragController', () => {
 		// Drag to 3 o'clock (90 degrees)
 		const patch = controller.updateDrag(metrics.cx + 200, metrics.cy, circle, viewport);
 		expect(patch?.endAngle).toBeCloseTo(90);
+
+		// With Shift snapping enabled, snaps to nearest 15-degree step
+		const snapped = controller.updateDrag(
+			metrics.cx + 200,
+			metrics.cy + 18,
+			circle,
+			viewport,
+			true
+		);
+		expect((snapped?.endAngle ?? 0) % 15).toBeCloseTo(0);
+	});
+
+	it('finds an unselected circle when clicking inside its ring', () => {
+		const controller = new CircleDragController();
+		const left = createDefaultCircle(0);
+		left.centerX = 0.25;
+		left.centerY = 0.5;
+		left.innerRadius = 0.1;
+		left.outerRadius = 0.25;
+
+		const right = createDefaultCircle(1);
+		right.centerX = 0.75;
+		right.centerY = 0.5;
+		right.innerRadius = 0.1;
+		right.outerRadius = 0.25;
+
+		const hitRight = controller.findCircleAtPoint(600 + 90, 300, [left, right], viewport);
+		expect(hitRight?.id).toBe(right.id);
+
+		const hitMiss = controller.findCircleAtPoint(10, 10, [left, right], viewport);
+		expect(hitMiss).toBeNull();
 	});
 });

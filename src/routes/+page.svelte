@@ -1,35 +1,90 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { onDestroy } from 'svelte';
+	import EmptyStateOverlay from '$lib/components/EmptyStateOverlay.svelte';
+	import InspectorDrawer from '$lib/components/InspectorDrawer.svelte';
+	import TopBar from '$lib/components/TopBar.svelte';
+	import TransportDock from '$lib/components/TransportDock.svelte';
 	import { clampAngle, clampBarCount, clampCircleRadii } from '$lib/geometry';
+	import { DEMO_TRACK, LAYOUT_PRESETS } from '$lib/presets';
 	import {
+		createCircleId,
 		createDefaultCircle,
-		MAX_BAR_COUNT,
-		MAX_OUTER_RADIUS,
-		MIN_BAR_COUNT,
-		MIN_INNER_RADIUS,
-		MIN_OUTER_RADIUS,
-		MIN_RING_GAP,
+		type AudioSourceType,
 		type CircleConfig,
-		type FrequencyBandPreset,
-		type SymmetryMode
+		type EditPreviewMode
 	} from '$lib/types';
 	import { VisualizerController } from '$lib/visualizer-controller';
 
+	const initialPreset = LAYOUT_PRESETS[0];
+	const initialCircles = initialPreset.createCircles();
+
 	let canvas = $state<HTMLCanvasElement | null>(null);
-	let canvasContainer = $state<HTMLDivElement | null>(null);
+	let stageContainer = $state<HTMLDivElement | null>(null);
+	let fileInput = $state<HTMLInputElement | null>(null);
 
 	const appState = $state({
+		sourceType: 'none' as AudioSourceType,
+		trackTitle: '',
 		isPlaying: false,
-		audioLoaded: false,
+		currentTime: 0,
+		duration: 0,
+		volume: 0.85,
+		muted: false,
+		loop: false,
 		editMode: false,
-		selectedCircleId: '',
-		circles: [] as CircleConfig[]
+		editPreviewMode: 'live' as EditPreviewMode,
+		activePresetId: initialPreset.id,
+		selectedCircleId: initialCircles[0]?.id ?? '',
+		circles: initialCircles,
+		canvasCursor: 'default',
+		hudVisible: true,
+		isDragOver: false,
+		isFullscreen: false,
+		errorMessage: '',
+		liveAnnouncement: ''
 	});
+
+	let hudHideTimer: ReturnType<typeof setTimeout> | null = null;
+	let dragDepth = 0;
 
 	const selectedCircle = $derived(
 		appState.circles.find((circle) => circle.id === appState.selectedCircleId) ?? null
 	);
+
+	const isAudioLive = $derived(appState.isPlaying || appState.sourceType === 'mic');
+
+	function announce(message: string): void {
+		appState.liveAnnouncement = message;
+	}
+
+	function showError(error: unknown): void {
+		const message =
+			error instanceof Error && error.message
+				? error.message
+				: 'Something went wrong while starting audio.';
+		appState.errorMessage = message;
+		announce(message);
+	}
+
+	function clearError(): void {
+		appState.errorMessage = '';
+	}
+
+	function wakeHud(): void {
+		appState.hudVisible = true;
+		if (hudHideTimer) {
+			clearTimeout(hudHideTimer);
+			hudHideTimer = null;
+		}
+		if (isAudioLive && !appState.editMode) {
+			hudHideTimer = setTimeout(() => {
+				if (isAudioLive && !appState.editMode) {
+					appState.hudVisible = false;
+				}
+			}, 3200);
+		}
+	}
 
 	const controller = new VisualizerController({
 		getCircles: () => appState.circles,
@@ -37,12 +92,27 @@
 		onCircleChange: (circleId, patch) => {
 			updateCircle(circleId, patch);
 		},
+		onSelectCircle: (circleId) => {
+			appState.selectedCircleId = circleId;
+		},
+		onCursorChange: (cursor) => {
+			appState.canvasCursor = cursor;
+		},
+		onTimeUpdate: (currentTime, duration) => {
+			appState.currentTime = currentTime;
+			appState.duration = duration;
+		},
+		onMetadataLoaded: (duration) => {
+			appState.duration = duration;
+		},
 		onEnded: () => {
 			appState.isPlaying = false;
+			appState.hudVisible = true;
+			announce('Playback ended.');
 		},
 		onError: (error) => {
-			console.error('Audio playback error:', error);
 			appState.isPlaying = false;
+			showError(error);
 		}
 	});
 
@@ -85,6 +155,9 @@
 		if (patch.showPeaks !== undefined) {
 			circle.showPeaks = patch.showPeaks;
 		}
+
+		appState.activePresetId = 'custom';
+		controller.notifySceneChanged();
 	}
 
 	$effect(() => {
@@ -92,18 +165,18 @@
 	});
 
 	$effect(() => {
-		if (!browser || !canvasContainer) return;
+		if (!browser || !stageContainer) return;
 
 		const syncViewport = () => {
-			if (!canvasContainer) return;
-			const rect = canvasContainer.getBoundingClientRect();
+			if (!stageContainer) return;
+			const rect = stageContainer.getBoundingClientRect();
 			controller.setViewport(rect.width, rect.height, window.devicePixelRatio || 1);
 		};
 
 		syncViewport();
 
 		const observer = new ResizeObserver(syncViewport);
-		observer.observe(canvasContainer);
+		observer.observe(stageContainer);
 		window.addEventListener('resize', syncViewport);
 
 		return () => {
@@ -112,391 +185,445 @@
 		};
 	});
 
+	$effect(() => {
+		if (!browser) return;
+		const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const applyPreference = () => controller.setReducedMotion(media.matches);
+		applyPreference();
+		media.addEventListener('change', applyPreference);
+		return () => media.removeEventListener('change', applyPreference);
+	});
+
+	$effect(() => {
+		if (!browser) return;
+
+		const handleFullscreenChange = () => {
+			appState.isFullscreen = Boolean(document.fullscreenElement);
+		};
+
+		const handleKeyDown = (event: KeyboardEvent) => {
+			const target = event.target as HTMLElement | null;
+			const isTyping =
+				target?.tagName === 'INPUT' ||
+				target?.tagName === 'TEXTAREA' ||
+				target?.tagName === 'SELECT' ||
+				target?.isContentEditable;
+
+			if (event.key === 'Escape' && appState.editMode) {
+				event.preventDefault();
+				toggleEditMode();
+				return;
+			}
+
+			if (isTyping) return;
+
+			wakeHud();
+
+			if (event.code === 'Space' && appState.sourceType !== 'none') {
+				event.preventDefault();
+				void togglePlayback();
+			} else if (event.key.toLowerCase() === 'e') {
+				event.preventDefault();
+				toggleEditMode();
+			} else if (event.key.toLowerCase() === 'f') {
+				event.preventDefault();
+				void toggleFullscreen();
+			} else if (event.key.toLowerCase() === 'm' && appState.sourceType !== 'mic') {
+				event.preventDefault();
+				toggleMute();
+			} else if (event.key === 'ArrowRight' && appState.duration > 0) {
+				event.preventDefault();
+				seekTo(appState.currentTime + 5);
+			} else if (event.key === 'ArrowLeft' && appState.duration > 0) {
+				event.preventDefault();
+				seekTo(appState.currentTime - 5);
+			} else if (
+				(event.key === 'Delete' || event.key === 'Backspace') &&
+				appState.editMode &&
+				appState.selectedCircleId &&
+				appState.circles.length > 1
+			) {
+				event.preventDefault();
+				removeCircle(appState.selectedCircleId);
+			}
+		};
+
+		document.addEventListener('fullscreenchange', handleFullscreenChange);
+		window.addEventListener('keydown', handleKeyDown);
+		return () => {
+			document.removeEventListener('fullscreenchange', handleFullscreenChange);
+			window.removeEventListener('keydown', handleKeyDown);
+		};
+	});
+
+	$effect(() => {
+		if (appState.editMode || !isAudioLive) {
+			appState.hudVisible = true;
+			if (hudHideTimer) {
+				clearTimeout(hudHideTimer);
+				hudHideTimer = null;
+			}
+		} else {
+			wakeHud();
+		}
+	});
+
 	onDestroy(() => {
+		if (hudHideTimer) clearTimeout(hudHideTimer);
 		if (!browser) return;
 		controller.destroy();
 	});
 
-	const handleFileUpload = async (event: Event) => {
+	async function loadAudioFile(file: File): Promise<void> {
+		clearError();
+		if (appState.circles.length === 0) {
+			addCircle();
+		}
+
+		const loaded = await controller.loadFile(file, true);
+		if (!loaded) return;
+
+		appState.sourceType = 'file';
+		appState.trackTitle = file.name.replace(/\.[^/.]+$/, '');
+		appState.currentTime = 0;
+		appState.duration = 0;
+		appState.isPlaying = controller.currentMode === 'playing';
+		announce(`Loaded ${appState.trackTitle}`);
+		wakeHud();
+	}
+
+	async function handleFileInputChange(event: Event): Promise<void> {
 		const input = event.target as HTMLInputElement | null;
 		const file = input?.files?.[0];
 		if (!file) return;
+		await loadAudioFile(file);
+		if (input) input.value = '';
+	}
 
-		if (appState.editMode) {
-			appState.editMode = false;
-			controller.exitEditMode();
-		}
+	function triggerFileUpload(): void {
+		fileInput?.click();
+	}
 
-		const loaded = await controller.loadFile(file);
-		appState.audioLoaded = loaded;
-		appState.isPlaying = false;
-
-		if (loaded && appState.circles.length === 0) {
+	async function startDemoBeat(): Promise<void> {
+		clearError();
+		if (appState.circles.length === 0) {
 			addCircle();
 		}
-	};
 
-	const togglePlayback = async () => {
-		if (!browser || !appState.audioLoaded || appState.editMode) return;
+		const loaded = await controller.loadDemo(DEMO_TRACK.url, true);
+		if (!loaded) return;
+
+		appState.sourceType = 'demo';
+		appState.trackTitle = DEMO_TRACK.title;
+		appState.currentTime = 0;
+		appState.duration = 0;
+		appState.isPlaying = controller.currentMode === 'playing';
+		announce(`Playing demo track ${DEMO_TRACK.title}`);
+		wakeHud();
+	}
+
+	async function toggleMicrophone(): Promise<void> {
+		clearError();
+		if (appState.sourceType === 'mic') {
+			controller.stopMicrophone();
+			appState.sourceType = 'none';
+			appState.trackTitle = '';
+			appState.isPlaying = false;
+			announce('Live microphone stopped.');
+			return;
+		}
+
+		if (appState.circles.length === 0) {
+			addCircle();
+		}
+
+		const started = await controller.startMicrophone();
+		if (!started) return;
+
+		appState.sourceType = 'mic';
+		appState.trackTitle = 'Live Microphone';
+		appState.isPlaying = true;
+		appState.currentTime = 0;
+		appState.duration = 0;
+		announce('Live microphone input active.');
+		wakeHud();
+	}
+
+	async function togglePlayback(): Promise<void> {
+		if (!browser || appState.sourceType === 'none') return;
+		clearError();
+
+		if (appState.sourceType === 'mic') {
+			await toggleMicrophone();
+			return;
+		}
+
 		appState.isPlaying = await controller.togglePlayback();
-	};
+		announce(appState.isPlaying ? 'Playing audio.' : 'Audio paused.');
+		wakeHud();
+	}
 
-	const toggleEditMode = () => {
+	function seekTo(seconds: number): void {
+		controller.seek(seconds);
+		appState.currentTime = Math.max(0, Math.min(appState.duration, seconds));
+	}
+
+	function handleVolumeChange(nextVolume: number): void {
+		appState.volume = nextVolume;
+		appState.muted = nextVolume === 0;
+		controller.setVolume(nextVolume);
+		controller.setMuted(appState.muted);
+	}
+
+	function toggleMute(): void {
+		appState.muted = !appState.muted;
+		controller.setMuted(appState.muted);
+	}
+
+	function toggleLoop(): void {
+		appState.loop = !appState.loop;
+		controller.setLoop(appState.loop);
+	}
+
+	function toggleEditMode(): void {
 		appState.editMode = !appState.editMode;
 
 		if (appState.editMode) {
 			if (appState.circles.length === 0) {
 				addCircle();
 			}
-			appState.isPlaying = false;
 			controller.enterEditMode();
+			announce('Entered edit studio.');
 		} else {
 			controller.exitEditMode();
+			announce('Exited edit studio.');
 		}
-	};
+	}
 
-	const updateAngle = (circleId: string, field: 'startAngle' | 'endAngle', value: number) => {
-		updateCircle(circleId, { [field]: clampAngle(value) });
-	};
+	function setEditPreviewMode(mode: EditPreviewMode): void {
+		appState.editPreviewMode = mode;
+		controller.setEditPreviewMode(mode);
+	}
 
-	const updateColor = (circleId: string, index: number, color: string) => {
-		const circle = appState.circles.find((c) => c.id === circleId);
-		if (!circle) return;
-		circle.colors[index] = color;
-	};
+	function applyLayoutPreset(presetId: string): void {
+		const preset = LAYOUT_PRESETS.find((item) => item.id === presetId);
+		if (!preset) return;
 
-	const addColor = (circleId: string) => {
-		const circle = appState.circles.find((c) => c.id === circleId);
-		if (!circle) return;
-		circle.colors.push('#ffffff');
-	};
+		const nextCircles = preset.createCircles();
+		appState.circles = nextCircles;
+		appState.selectedCircleId = nextCircles[0]?.id ?? '';
+		appState.activePresetId = preset.id;
+		controller.notifySceneChanged();
+		announce(`Applied ${preset.name} layout.`);
+	}
 
-	const removeColor = (circleId: string, index: number) => {
-		const circle = appState.circles.find((c) => c.id === circleId);
-		if (!circle) return;
-		circle.colors.splice(index, 1);
-	};
-
-	const addCircle = () => {
+	function addCircle(): void {
 		const nextCircle = createDefaultCircle(appState.circles.length);
 		appState.circles.push(nextCircle);
 		appState.selectedCircleId = nextCircle.id;
-	};
+		appState.activePresetId = 'custom';
+		controller.notifySceneChanged();
+		announce(`Added circle ${appState.circles.length}.`);
+	}
 
-	const removeCircle = (circleId: string) => {
+	function duplicateCircle(circleId: string): void {
+		const source = appState.circles.find((c) => c.id === circleId);
+		if (!source) return;
+
+		const copy: CircleConfig = {
+			...source,
+			id: createCircleId(),
+			colors: [...source.colors],
+			centerX: Math.min(0.9, source.centerX + 0.06),
+			centerY: Math.min(0.9, source.centerY + 0.06)
+		};
+		appState.circles.push(copy);
+		appState.selectedCircleId = copy.id;
+		appState.activePresetId = 'custom';
+		controller.notifySceneChanged();
+		announce('Duplicated circle.');
+	}
+
+	function removeCircle(circleId: string): void {
+		if (appState.circles.length <= 1) return;
 		const index = appState.circles.findIndex((c) => c.id === circleId);
 		if (index === -1) return;
 
 		appState.circles.splice(index, 1);
+		appState.activePresetId = 'custom';
 
 		if (appState.selectedCircleId === circleId) {
 			appState.selectedCircleId = appState.circles[0]?.id ?? '';
 		}
+		controller.notifySceneChanged();
+		announce('Removed circle.');
+	}
 
-		if (appState.circles.length === 0 && appState.editMode) {
-			appState.editMode = false;
-			controller.exitEditMode();
+	async function toggleFullscreen(): Promise<void> {
+		if (!browser) return;
+		try {
+			if (!document.fullscreenElement) {
+				await document.documentElement.requestFullscreen();
+			} else {
+				await document.exitFullscreen();
+			}
+		} catch {
+			// Fullscreen may be blocked in restricted contexts
 		}
-	};
+	}
 
-	const selectCircle = (circleId: string) => {
-		appState.selectedCircleId = circleId;
-	};
+	function handleDragEnter(event: DragEvent): void {
+		if (!event.dataTransfer?.types.includes('Files')) return;
+		event.preventDefault();
+		dragDepth++;
+		appState.isDragOver = true;
+	}
+
+	function handleDragOver(event: DragEvent): void {
+		if (!event.dataTransfer?.types.includes('Files')) return;
+		event.preventDefault();
+	}
+
+	function handleDragLeave(): void {
+		dragDepth = Math.max(0, dragDepth - 1);
+		if (dragDepth === 0) {
+			appState.isDragOver = false;
+		}
+	}
+
+	async function handleDrop(event: DragEvent): Promise<void> {
+		event.preventDefault();
+		dragDepth = 0;
+		appState.isDragOver = false;
+
+		const file = event.dataTransfer?.files?.[0];
+		if (!file) return;
+		if (!file.type.startsWith('audio/') && !/\.(wav|mp3|ogg|m4a|flac|aac|webm)$/i.test(file.name)) {
+			showError(new Error('Please drop a valid audio file (WAV, MP3, OGG, FLAC, M4A).'));
+			return;
+		}
+		await loadAudioFile(file);
+	}
 </script>
 
 <main
-	class="fixed inset-0 flex flex-col bg-black text-white {appState.editMode
-		? 'overflow-auto'
-		: 'overflow-hidden'}"
+	class="fixed inset-0 overflow-hidden bg-[#05060d] text-white select-none"
+	onpointermove={wakeHud}
+	ondragenter={handleDragEnter}
+	ondragover={handleDragOver}
+	ondragleave={handleDragLeave}
+	ondrop={handleDrop}
 >
-	<div class="flex flex-none flex-col items-center gap-4 p-4">
-		<h1 class="text-2xl font-bold">See No Silence</h1>
+	<input
+		bind:this={fileInput}
+		type="file"
+		accept="audio/*"
+		aria-label="Upload audio file"
+		onchange={handleFileInputChange}
+		class="sr-only"
+	/>
+
+	<div class="sr-only" aria-live="polite">{appState.liveAnnouncement}</div>
+
+	<!-- Persistent Full-Viewport Stage -->
+	<div bind:this={stageContainer} class="fixed inset-0 h-full w-full">
+		<canvas
+			bind:this={canvas}
+			role={appState.editMode ? 'application' : 'img'}
+			aria-label={appState.editMode
+				? 'Interactive audio visualizer editor canvas'
+				: 'Real-time circular audio spectrum visualization'}
+			style:cursor={appState.editMode ? appState.canvasCursor : 'default'}
+			onpointerdown={(e) => controller.handleCanvasPointerDown(e)}
+			onpointermove={(e) => controller.handleCanvasPointerMove(e)}
+			onpointerup={(e) => controller.handleCanvasPointerUp(e)}
+			onpointercancel={(e) => controller.handleCanvasPointerUp(e)}
+			class="h-full w-full {appState.editMode ? 'touch-none' : ''}"
+		></canvas>
 	</div>
 
-	<div
-		class="flex w-full flex-none flex-col gap-4 px-4 sm:flex-row sm:items-center sm:justify-center"
-	>
-		<input
-			type="file"
-			accept="audio/*"
-			aria-label="Upload audio file"
-			onchange={handleFileUpload}
-			class="block w-full cursor-pointer text-sm text-gray-400 file:mr-4 file:rounded-full file:border-0 file:bg-violet-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-violet-700 hover:file:bg-violet-100"
-		/>
+	<TopBar
+		visible={appState.hudVisible || appState.editMode || appState.sourceType === 'none'}
+		editMode={appState.editMode}
+		sourceType={appState.sourceType}
+		activePresetId={appState.activePresetId}
+		isFullscreen={appState.isFullscreen}
+		onUploadClick={triggerFileUpload}
+		onDemoClick={startDemoBeat}
+		onMicClick={toggleMicrophone}
+		onToggleEdit={toggleEditMode}
+		onSelectPreset={applyLayoutPreset}
+		onToggleFullscreen={toggleFullscreen}
+	/>
 
-		<button
-			type="button"
-			onclick={togglePlayback}
-			disabled={!appState.audioLoaded || appState.editMode}
-			class="inline-flex items-center justify-center rounded-full bg-violet-600 px-5 py-3 text-sm font-semibold whitespace-nowrap text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-gray-600"
-		>
-			{appState.isPlaying ? 'Pause' : 'Play'}
-		</button>
-
-		<button
-			type="button"
-			onclick={toggleEditMode}
-			class="inline-flex items-center justify-center rounded-full bg-gray-700 px-5 py-3 text-sm font-semibold whitespace-nowrap text-white transition hover:bg-gray-600"
-		>
-			{appState.editMode ? 'Exit edit mode' : 'Edit canvas'}
-		</button>
-	</div>
-
-	{#if appState.editMode}
+	{#if appState.errorMessage}
 		<div
-			class="w-full flex-none rounded-2xl border border-gray-700 bg-gray-900/80 p-4 text-sm text-gray-200 shadow-xl"
+			role="alert"
+			class="fixed top-20 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/90 px-4 py-2.5 text-xs text-rose-100 shadow-xl backdrop-blur-md"
 		>
-			<div class="mb-4 flex flex-wrap gap-4">
-				<div class="flex flex-col gap-2">
-					<div class="font-semibold">Circles</div>
-					<div class="flex flex-wrap gap-2">
-						{#each appState.circles as circle, index (circle.id)}
-							<button
-								type="button"
-								onclick={() => selectCircle(circle.id)}
-								class="rounded px-3 py-1 text-xs font-semibold transition {appState.selectedCircleId ===
-								circle.id
-									? 'bg-violet-600 text-white'
-									: 'bg-gray-700 text-gray-300 hover:bg-gray-600'}"
-							>
-								Circle {index + 1}
-							</button>
-						{/each}
-						<button
-							type="button"
-							onclick={addCircle}
-							class="rounded bg-green-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-green-500"
-						>
-							Add Circle
-						</button>
-					</div>
-				</div>
-
-				{#if selectedCircle}
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="startAngle">Start angle (green dot)</label>
-						<input
-							id="startAngle"
-							type="number"
-							min="0"
-							max="360"
-							step="1"
-							value={Math.round(selectedCircle.startAngle)}
-							oninput={(e) =>
-								updateAngle(selectedCircle.id, 'startAngle', parseInt(e.currentTarget.value) || 0)}
-							class="w-20 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-center text-emerald-400"
-						/>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="endAngle">End angle (cyan dot)</label>
-						<input
-							id="endAngle"
-							type="number"
-							min="0"
-							max="360"
-							step="1"
-							value={Math.round(selectedCircle.endAngle)}
-							oninput={(e) =>
-								updateAngle(selectedCircle.id, 'endAngle', parseInt(e.currentTarget.value) || 0)}
-							class="w-20 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-center text-cyan-400"
-						/>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="barCount">Bar count</label>
-						<input
-							id="barCount"
-							type="range"
-							min={MIN_BAR_COUNT}
-							max={MAX_BAR_COUNT}
-							step="1"
-							bind:value={selectedCircle.barCount}
-							class="w-60"
-						/>
-						<span>{selectedCircle.barCount} bars</span>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="frequencyBand">Frequency band</label>
-						<select
-							id="frequencyBand"
-							value={selectedCircle.frequencyBand}
-							onchange={(e) =>
-								updateCircle(selectedCircle.id, {
-									frequencyBand: e.currentTarget.value as FrequencyBandPreset
-								})}
-							class="rounded border border-gray-600 bg-gray-800 px-2 py-1 text-white"
-						>
-							<option value="full">Full (30 Hz - 16 kHz)</option>
-							<option value="bass">Bass (25 - 250 Hz)</option>
-							<option value="mids">Mids (250 Hz - 3.5 kHz)</option>
-							<option value="highs">Highs (3.5 - 16 kHz)</option>
-						</select>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="symmetryMode">Symmetry</label>
-						<select
-							id="symmetryMode"
-							value={selectedCircle.symmetry}
-							onchange={(e) =>
-								updateCircle(selectedCircle.id, {
-									symmetry: e.currentTarget.value as SymmetryMode
-								})}
-							class="rounded border border-gray-600 bg-gray-800 px-2 py-1 text-white"
-						>
-							<option value="none">Linear</option>
-							<option value="mirror">Mirrored</option>
-						</select>
-					</div>
-
-					<div class="flex flex-col justify-center gap-2">
-						<label class="flex items-center gap-2 font-semibold" for="showPeaks">
-							<input
-								id="showPeaks"
-								type="checkbox"
-								checked={selectedCircle.showPeaks}
-								onchange={(e) =>
-									updateCircle(selectedCircle.id, { showPeaks: e.currentTarget.checked })}
-								class="rounded border-gray-600 bg-gray-800 text-violet-600"
-							/>
-							Peak caps
-						</label>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="outerRadius">Outer radius (orange dot)</label>
-						<input
-							id="outerRadius"
-							type="range"
-							min={Math.round(MIN_OUTER_RADIUS * 100)}
-							max={Math.round(MAX_OUTER_RADIUS * 100)}
-							step="1"
-							value={Math.round(selectedCircle.outerRadius * 100)}
-							oninput={(e) =>
-								updateCircle(selectedCircle.id, {
-									outerRadius: Number(e.currentTarget.value) / 100
-								})}
-							class="w-48"
-						/>
-						<span>{Math.round(selectedCircle.outerRadius * 100)}%</span>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="innerRadius">Inner radius (purple dot)</label>
-						<input
-							id="innerRadius"
-							type="range"
-							min={Math.round(MIN_INNER_RADIUS * 100)}
-							max={Math.round((selectedCircle.outerRadius - MIN_RING_GAP) * 100)}
-							step="1"
-							value={Math.round(selectedCircle.innerRadius * 100)}
-							oninput={(e) =>
-								updateCircle(selectedCircle.id, {
-									innerRadius: Number(e.currentTarget.value) / 100
-								})}
-							class="w-48"
-						/>
-						<span>{Math.round(selectedCircle.innerRadius * 100)}%</span>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="centerX">Center X</label>
-						<input
-							id="centerX"
-							type="range"
-							min="0"
-							max="100"
-							step="1"
-							value={Math.round(selectedCircle.centerX * 100)}
-							oninput={(e) =>
-								updateCircle(selectedCircle.id, { centerX: Number(e.currentTarget.value) / 100 })}
-							class="w-48"
-						/>
-						<span>{Math.round(selectedCircle.centerX * 100)}%</span>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<label class="font-semibold" for="centerY">Center Y</label>
-						<input
-							id="centerY"
-							type="range"
-							min="0"
-							max="100"
-							step="1"
-							value={Math.round(selectedCircle.centerY * 100)}
-							oninput={(e) =>
-								updateCircle(selectedCircle.id, { centerY: Number(e.currentTarget.value) / 100 })}
-							class="w-48"
-						/>
-						<span>{Math.round(selectedCircle.centerY * 100)}%</span>
-					</div>
-
-					<div class="flex w-full flex-col gap-2">
-						<div class="font-semibold">Bar colors</div>
-						<div class="flex flex-wrap gap-3">
-							{#each selectedCircle.colors as color, index (index)}
-								<div
-									class="flex items-center gap-2 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2"
-								>
-									<input
-										type="color"
-										aria-label="Color stop {index + 1}"
-										value={color}
-										oninput={(e) => updateColor(selectedCircle.id, index, e.currentTarget.value)}
-										class="h-10 w-10 rounded-full border-0 p-0"
-									/>
-									<span class="font-mono text-xs text-gray-100">{color}</span>
-									<button
-										type="button"
-										onclick={() => removeColor(selectedCircle.id, index)}
-										class="rounded-full bg-red-600 px-2 py-1 text-xs font-semibold text-white transition hover:bg-red-500"
-									>
-										Remove
-									</button>
-								</div>
-							{/each}
-							<button
-								type="button"
-								onclick={() => addColor(selectedCircle.id)}
-								class="inline-flex items-center justify-center rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-500"
-							>
-								Add color
-							</button>
-						</div>
-						<p class="text-gray-400">
-							Choose colors to customize. Remove all to use the original rainbow gradient.
-						</p>
-					</div>
-
-					<div class="flex flex-col gap-2">
-						<button
-							type="button"
-							onclick={() => removeCircle(selectedCircle.id)}
-							disabled={appState.circles.length <= 1}
-							class="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
-						>
-							Remove Circle
-						</button>
-					</div>
-				{/if}
-			</div>
-			<p class="text-gray-400">
-				Drag the white (center), orange (outer), purple (inner), green (start), and cyan (end) dots
-				on the canvas to adjust the selected circle.
-			</p>
+			<span class="flex-1">{appState.errorMessage}</span>
+			<button
+				type="button"
+				onclick={clearError}
+				aria-label="Dismiss error"
+				class="rounded-full px-1.5 py-0.5 text-rose-200 hover:bg-white/10"
+			>
+				✕
+			</button>
 		</div>
 	{/if}
 
-	<div bind:this={canvasContainer} class={appState.editMode ? 'h-screen' : 'min-h-0 flex-1'}>
-		<canvas
-			bind:this={canvas}
-			onmousedown={(e) => controller.handleCanvasPointerDown(e)}
-			onmousemove={(e) => controller.handleCanvasPointerMove(e)}
-			onmouseup={() => controller.handleCanvasPointerUp()}
-			onmouseleave={() => controller.handleCanvasPointerUp()}
-			class="h-full w-full {appState.editMode ? 'cursor-grab active:cursor-grabbing' : ''}"
-		></canvas>
-	</div>
+	{#if appState.sourceType === 'none' && !appState.editMode}
+		<EmptyStateOverlay
+			onUploadClick={triggerFileUpload}
+			onDemoClick={startDemoBeat}
+			onMicClick={toggleMicrophone}
+		/>
+	{/if}
+
+	{#if appState.editMode}
+		<InspectorDrawer
+			circles={appState.circles}
+			{selectedCircle}
+			selectedCircleId={appState.selectedCircleId}
+			editPreviewMode={appState.editPreviewMode}
+			{isAudioLive}
+			onSelectCircle={(id) => (appState.selectedCircleId = id)}
+			onAddCircle={addCircle}
+			onDuplicateCircle={duplicateCircle}
+			onRemoveCircle={removeCircle}
+			onUpdateCircle={updateCircle}
+			onSetPreviewMode={setEditPreviewMode}
+			onClose={toggleEditMode}
+		/>
+	{/if}
+
+	<TransportDock
+		visible={appState.hudVisible || appState.editMode}
+		sourceType={appState.sourceType}
+		trackTitle={appState.trackTitle}
+		isPlaying={appState.isPlaying}
+		currentTime={appState.currentTime}
+		duration={appState.duration}
+		volume={appState.volume}
+		muted={appState.muted}
+		loop={appState.loop}
+		onTogglePlayback={togglePlayback}
+		onStopMic={toggleMicrophone}
+		onSeek={seekTo}
+		onVolumeChange={handleVolumeChange}
+		onToggleMute={toggleMute}
+		onToggleLoop={toggleLoop}
+	/>
+
+	{#if appState.isDragOver}
+		<div
+			class="pointer-events-none fixed inset-4 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-violet-400 bg-zinc-950/80 backdrop-blur-md"
+		>
+			<div class="text-center">
+				<p class="text-lg font-semibold text-white">Drop audio file to visualize</p>
+				<p class="mt-1 text-sm text-zinc-400">WAV, MP3, OGG, FLAC, or M4A</p>
+			</div>
+		</div>
+	{/if}
 </main>
