@@ -35,7 +35,7 @@ function createMockCanvas() {
 	};
 }
 
-describe('VisualizerController lifecycle', () => {
+describe('VisualizerController lifecycle & DSP integration', () => {
 	let rafQueue: Map<number, FrameRequestCallback>;
 	let nextRafId: number;
 	let cancelSpy: ReturnType<typeof vi.fn>;
@@ -65,6 +65,7 @@ describe('VisualizerController lifecycle', () => {
 	it('maintains a single rAF loop in edit mode and cleans it up on destroy', () => {
 		const circles: CircleConfig[] = [createDefaultCircle(0), createDefaultCircle(1)];
 		const mockEngine = {
+			sampleRate: 48000,
 			onEnded: undefined as (() => void) | undefined,
 			onError: undefined as ((e: unknown) => void) | undefined,
 			stopPlayback: vi.fn(),
@@ -90,7 +91,6 @@ describe('VisualizerController lifecycle', () => {
 		expect(controller.currentMode).toBe('editing');
 		expect(rafQueue.size).toBe(1);
 
-		// Run one frame: should clear canvas once and draw each circle once + 5 edit handles
 		const [id, cb] = Array.from(rafQueue.entries())[0];
 		rafQueue.delete(id);
 		cb(1000);
@@ -105,23 +105,16 @@ describe('VisualizerController lifecycle', () => {
 		expect(mockEngine.destroy).toHaveBeenCalledTimes(1);
 	});
 
-	it('cancels active rAF loop when audio playback ends naturally', async () => {
+	it('renders DSP frames during playback and fades cleanly to idle when audio ends', async () => {
 		const circles: CircleConfig[] = [createDefaultCircle(0)];
 		const onEnded = vi.fn();
+		const fftDb = new Float32Array(2048).fill(-20);
+
 		const mockEngine = {
+			sampleRate: 48000,
 			onEnded: undefined as (() => void) | undefined,
 			onError: undefined as ((e: unknown) => void) | undefined,
-			analyser: {
-				frequencyBinCount: 16,
-				getByteFrequencyData: vi.fn((arr: Uint8Array) => arr.fill(100))
-			},
-			visualData: new Uint8Array(16),
-			resetVisualData: vi.fn(),
-			getDisplayValues: vi.fn((_values: Uint8Array, barCount: number, out?: Uint8Array) => {
-				const buf = out ?? new Uint8Array(barCount);
-				buf.fill(100);
-				return buf;
-			}),
+			readFloatFrequencyData: vi.fn(() => fftDb),
 			togglePlayback: vi.fn(async () => true),
 			stopPlayback: vi.fn(),
 			destroy: vi.fn()
@@ -145,11 +138,26 @@ describe('VisualizerController lifecycle', () => {
 		expect(controller.currentMode).toBe('playing');
 		expect(rafQueue.size).toBe(1);
 
-		// Simulate audio ended event
+		// Pump one playing frame so envelopes charge up
+		const [firstId, firstCb] = Array.from(rafQueue.entries())[0];
+		rafQueue.delete(firstId);
+		firstCb(100);
+
+		// Simulate audio ended event -> transitions to smooth fade-out
 		mockEngine.onEnded?.();
+		expect(onEnded).toHaveBeenCalledTimes(1);
+		expect(controller.currentMode).toBe('fading');
+
+		// Pump fading frames until envelopes decay to idle and stop the rAF loop
+		let time = 116;
+		for (let i = 0; i < 200 && rafQueue.size > 0; i++) {
+			const [id, cb] = Array.from(rafQueue.entries())[0];
+			rafQueue.delete(id);
+			cb(time);
+			time += 16;
+		}
 
 		expect(controller.currentMode).toBe('idle');
 		expect(rafQueue.size).toBe(0);
-		expect(onEnded).toHaveBeenCalledTimes(1);
 	});
 });

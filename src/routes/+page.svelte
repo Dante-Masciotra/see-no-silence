@@ -10,7 +10,9 @@
 		MIN_INNER_RADIUS,
 		MIN_OUTER_RADIUS,
 		MIN_RING_GAP,
-		type CircleConfig
+		type CircleConfig,
+		type FrequencyBandPreset,
+		type SymmetryMode
 	} from '$lib/types';
 	import { VisualizerController } from '$lib/visualizer-controller';
 
@@ -73,6 +75,15 @@
 		}
 		if (patch.colors !== undefined) {
 			circle.colors = [...patch.colors];
+		}
+		if (patch.frequencyBand !== undefined) {
+			circle.frequencyBand = patch.frequencyBand;
+		}
+		if (patch.symmetry !== undefined) {
+			circle.symmetry = patch.symmetry;
+		}
+		if (patch.showPeaks !== undefined) {
+			circle.showPeaks = patch.showPeaks;
 		}
 	}
 
@@ -304,6 +315,54 @@
 							class="w-60"
 						/>
 						<span>{selectedCircle.barCount} bars</span>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="frequencyBand">Frequency band</label>
+						<select
+							id="frequencyBand"
+							value={selectedCircle.frequencyBand}
+							onchange={(e) =>
+								updateCircle(selectedCircle.id, {
+									frequencyBand: e.currentTarget.value as FrequencyBandPreset
+								})}
+							class="rounded border border-gray-600 bg-gray-800 px-2 py-1 text-white"
+						>
+							<option value="full">Full (30 Hz - 16 kHz)</option>
+							<option value="bass">Bass (25 - 250 Hz)</option>
+							<option value="mids">Mids (250 Hz - 3.5 kHz)</option>
+							<option value="highs">Highs (3.5 - 16 kHz)</option>
+						</select>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label class="font-semibold" for="symmetryMode">Symmetry</label>
+						<select
+							id="symmetryMode"
+							value={selectedCircle.symmetry}
+							onchange={(e) =>
+								updateCircle(selectedCircle.id, {
+									symmetry: e.currentTarget.value as SymmetryMode
+								})}
+							class="rounded border border-gray-600 bg-gray-800 px-2 py-1 text-white"
+						>
+							<option value="none">Linear</option>
+							<option value="mirror">Mirrored</option>
+						</select>
+					</div>
+
+					<div class="flex flex-col justify-center gap-2">
+						<label class="flex items-center gap-2 font-semibold" for="showPeaks">
+							<input
+								id="showPeaks"
+								type="checkbox"
+								checked={selectedCircle.showPeaks}
+								onchange={(e) =>
+									updateCircle(selectedCircle.id, { showPeaks: e.currentTarget.checked })}
+								class="rounded border-gray-600 bg-gray-800 text-violet-600"
+							/>
+							Peak caps
+						</label>
 					</div>
 
 					<div class="flex flex-col gap-2">

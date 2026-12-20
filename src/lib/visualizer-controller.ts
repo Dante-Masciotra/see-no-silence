@@ -1,6 +1,7 @@
 import { AudioEngine } from './audio-engine';
 import { buildBarColorLut, type BarColorEntry } from './color';
-import { getLogicalCanvasPoint } from './geometry';
+import { EnvelopeFollower, SlowAgc, SpectrumBandSampler } from './dsp/spectrum';
+import { clamp, getLogicalCanvasPoint } from './geometry';
 import { CircleDragController } from './interaction/circle-drag-controller';
 import { clearCanvas, renderCircularBars } from './renderer/circular-bar';
 import { renderEditOverlay } from './renderer/edit-overlay';
@@ -9,6 +10,12 @@ import type { CanvasViewport, CircleConfig, DragHandleType, VisualizerMode } fro
 interface ColorLutCacheEntry {
 	key: string;
 	lut: BarColorEntry[];
+}
+
+interface CircleDspState {
+	rawBuffer: Float32Array;
+	envelope: EnvelopeFollower;
+	agc: SlowAgc;
 }
 
 export interface VisualizerCallbacks {
@@ -22,6 +29,7 @@ export interface VisualizerCallbacks {
 export class VisualizerController {
 	private readonly audioEngine: AudioEngine;
 	private readonly dragController = new CircleDragController();
+	private readonly spectrumSampler = new SpectrumBandSampler();
 	private readonly callbacks: VisualizerCallbacks;
 
 	private canvas: HTMLCanvasElement | null = null;
@@ -29,20 +37,24 @@ export class VisualizerController {
 	private viewport: CanvasViewport = { width: 0, height: 0, dpr: 1 };
 	private mode: VisualizerMode = 'idle';
 	private frameId: number | null = null;
+	private lastFrameTime: number | null = null;
 
-	private sampleBuffer = new Uint8Array(0);
-	private circleBuffers = new Map<string, Uint8Array>();
+	private circleDsp = new Map<string, CircleDspState>();
 	private colorLutCache = new Map<string, ColorLutCacheEntry>();
-	private previewFullBuffer = new Uint8Array(0);
-	private previewWaveBuffer = new Uint8Array(0);
+	private previewFullBuffer = new Float32Array(0);
+	private previewWaveBuffer = new Float32Array(0);
 
 	constructor(callbacks: VisualizerCallbacks, audioEngine = new AudioEngine()) {
 		this.callbacks = callbacks;
 		this.audioEngine = audioEngine;
 		this.audioEngine.onEnded = () => {
-			this.stopLoop();
-			this.mode = 'idle';
-			this.clear();
+			if (this.hasActiveEnvelopeEnergy()) {
+				this.mode = 'fading';
+			} else {
+				this.stopLoop();
+				this.mode = 'idle';
+				this.clear();
+			}
 			this.callbacks.onEnded?.();
 		};
 		this.audioEngine.onError = (error) => {
@@ -91,6 +103,7 @@ export class VisualizerController {
 	async loadFile(file: File): Promise<boolean> {
 		this.stopLoop();
 		this.dragController.endDrag();
+		this.resetDspState();
 		this.mode = 'idle';
 		this.clear();
 		return this.audioEngine.loadFile(file);
@@ -109,7 +122,7 @@ export class VisualizerController {
 			return true;
 		}
 
-		if (this.hasFadeableData()) {
+		if (this.hasActiveEnvelopeEnergy()) {
 			this.mode = 'fading';
 			this.startLoop();
 		} else {
@@ -125,6 +138,7 @@ export class VisualizerController {
 		this.audioEngine.stopPlayback();
 		if (this.mode === 'playing' || this.mode === 'fading') {
 			this.stopLoop();
+			this.resetDspState();
 			this.mode = 'idle';
 			this.clear();
 		}
@@ -182,8 +196,9 @@ export class VisualizerController {
 		this.mode = 'idle';
 		this.audioEngine.destroy();
 		this.clear();
-		this.circleBuffers.clear();
+		this.circleDsp.clear();
 		this.colorLutCache.clear();
+		this.spectrumSampler.clearCache();
 		this.canvas = null;
 		this.ctx = null;
 	}
@@ -206,13 +221,21 @@ export class VisualizerController {
 
 	private startLoop(): void {
 		if (this.frameId !== null) return;
+		this.lastFrameTime = null;
 		const tick = (timestamp: number) => {
 			if (this.mode === 'idle') {
 				this.frameId = null;
+				this.lastFrameTime = null;
 				return;
 			}
+			const dt =
+				this.lastFrameTime !== null
+					? clamp((timestamp - this.lastFrameTime) / 1000, 0.001, 0.1)
+					: 1 / 60;
+			this.lastFrameTime = timestamp;
+
 			this.frameId = requestAnimationFrame(tick);
-			this.renderTick(timestamp);
+			this.renderTick(timestamp, dt);
 		};
 		this.frameId = requestAnimationFrame(tick);
 	}
@@ -222,9 +245,10 @@ export class VisualizerController {
 			cancelAnimationFrame(this.frameId);
 			this.frameId = null;
 		}
+		this.lastFrameTime = null;
 	}
 
-	private renderTick(timestamp: number): void {
+	private renderTick(timestamp: number, dt: number): void {
 		if (!this.ctx || this.viewport.width <= 0 || this.viewport.height <= 0) return;
 		const ctx = this.ctx;
 		const circles = this.callbacks.getCircles();
@@ -234,9 +258,9 @@ export class VisualizerController {
 		this.pruneCaches(circles);
 
 		if (this.mode === 'playing') {
-			this.renderPlayingFrame(ctx, circles);
+			this.renderPlayingFrame(ctx, circles, dt);
 		} else if (this.mode === 'fading') {
-			this.renderFadingFrame(ctx, circles);
+			this.renderFadingFrame(ctx, circles, dt);
 		} else if (this.mode === 'editing') {
 			this.renderEditingFrame(ctx, circles, timestamp);
 		}
@@ -244,52 +268,46 @@ export class VisualizerController {
 
 	private renderPlayingFrame(
 		ctx: CanvasRenderingContext2D,
-		circles: readonly CircleConfig[]
+		circles: readonly CircleConfig[],
+		dt: number
 	): void {
-		const analyser = this.audioEngine.analyser;
-		if (!analyser) return;
-
-		if (this.sampleBuffer.length !== analyser.frequencyBinCount) {
-			this.sampleBuffer = new Uint8Array(analyser.frequencyBinCount);
-		}
-		analyser.getByteFrequencyData(this.sampleBuffer);
-
-		if (this.audioEngine.visualData.length !== this.sampleBuffer.length) {
-			this.audioEngine.resetVisualData(this.sampleBuffer.length);
-		}
-
-		for (let i = 0; i < this.sampleBuffer.length; i++) {
-			const targetValue = this.sampleBuffer[i];
-			const currentValue = this.audioEngine.visualData[i];
-			this.audioEngine.visualData[i] =
-				currentValue < targetValue ? Math.min(targetValue, currentValue + 12) : targetValue;
-		}
+		const fftDb = this.audioEngine.readFloatFrequencyData();
+		if (!fftDb) return;
+		const sampleRate = this.audioEngine.sampleRate;
 
 		for (const circle of circles) {
-			const barCount = Math.max(1, Math.round(circle.barCount));
-			const buffer = this.getCircleBuffer(circle.id, barCount);
-			this.audioEngine.getDisplayValues(this.audioEngine.visualData, barCount, buffer);
-			const lut = this.getColorLut(circle);
-			renderCircularBars(ctx, this.viewport, circle, buffer, lut);
+			const sampleCount = this.getSampleBarCount(circle);
+			const dsp = this.getCircleDsp(circle.id, sampleCount);
+
+			this.spectrumSampler.sample(
+				fftDb,
+				sampleRate,
+				{ barCount: sampleCount, band: circle.frequencyBand },
+				dsp.rawBuffer
+			);
+			dsp.agc.apply(dsp.rawBuffer, dt);
+			dsp.envelope.update(dsp.rawBuffer, dt);
+
+			const lut = this.getColorLut(circle, sampleCount);
+			renderCircularBars(ctx, this.viewport, circle, dsp.envelope.values, lut, dsp.envelope.peaks);
 		}
 	}
 
-	private renderFadingFrame(ctx: CanvasRenderingContext2D, circles: readonly CircleConfig[]): void {
+	private renderFadingFrame(
+		ctx: CanvasRenderingContext2D,
+		circles: readonly CircleConfig[],
+		dt: number
+	): void {
 		let anyRemaining = false;
 
 		for (const circle of circles) {
-			const barCount = Math.max(1, Math.round(circle.barCount));
-			const buffer = this.getCircleBuffer(circle.id, barCount);
-
-			for (let i = 0; i < buffer.length; i++) {
-				if (buffer[i] > 0) {
-					buffer[i] = Math.max(0, buffer[i] - 8);
-					if (buffer[i] > 0) anyRemaining = true;
-				}
+			const sampleCount = this.getSampleBarCount(circle);
+			const dsp = this.getCircleDsp(circle.id, sampleCount);
+			if (dsp.envelope.decayToZero(dt)) {
+				anyRemaining = true;
 			}
-
-			const lut = this.getColorLut(circle);
-			renderCircularBars(ctx, this.viewport, circle, buffer, lut);
+			const lut = this.getColorLut(circle, sampleCount);
+			renderCircularBars(ctx, this.viewport, circle, dsp.envelope.values, lut, dsp.envelope.peaks);
 		}
 
 		if (!anyRemaining) {
@@ -309,82 +327,97 @@ export class VisualizerController {
 		let selectedCircle: CircleConfig | null = null;
 
 		for (const circle of circles) {
-			const barCount = Math.max(1, Math.round(circle.barCount));
-			const lut = this.getColorLut(circle);
+			const sampleCount = this.getSampleBarCount(circle);
+			const lut = this.getColorLut(circle, sampleCount);
 
 			if (circle.id === selectedId) {
 				selectedCircle = circle;
 				continue;
 			}
 
-			const wave = this.getPreviewWaveBuffer(barCount, phase);
+			const wave = this.getPreviewWaveBuffer(sampleCount, phase);
 			renderCircularBars(ctx, this.viewport, circle, wave, lut);
 		}
 
-		// Render the selected circle once on top, followed by its handles once
 		if (selectedCircle) {
-			const barCount = Math.max(1, Math.round(selectedCircle.barCount));
-			const full = this.getPreviewFullBuffer(barCount);
-			const lut = this.getColorLut(selectedCircle);
+			const sampleCount = this.getSampleBarCount(selectedCircle);
+			const full = this.getPreviewFullBuffer(sampleCount);
+			const lut = this.getColorLut(selectedCircle, sampleCount);
 			renderCircularBars(ctx, this.viewport, selectedCircle, full, lut);
 			renderEditOverlay(ctx, this.viewport, selectedCircle);
 		}
 	}
 
-	private hasFadeableData(): boolean {
-		for (const buffer of this.circleBuffers.values()) {
-			for (let i = 0; i < buffer.length; i++) {
-				if (buffer[i] > 0) return true;
-			}
+	private getSampleBarCount(circle: CircleConfig): number {
+		const count = Math.max(1, Math.round(circle.barCount));
+		return circle.symmetry === 'mirror' ? Math.max(1, Math.ceil(count / 2)) : count;
+	}
+
+	private getCircleDsp(circleId: string, sampleCount: number): CircleDspState {
+		const existing = this.circleDsp.get(circleId);
+		if (existing && existing.rawBuffer.length === sampleCount) {
+			return existing;
+		}
+		const next: CircleDspState = {
+			rawBuffer: new Float32Array(sampleCount),
+			envelope: new EnvelopeFollower(sampleCount),
+			agc: new SlowAgc()
+		};
+		this.circleDsp.set(circleId, next);
+		return next;
+	}
+
+	private hasActiveEnvelopeEnergy(): boolean {
+		for (const dsp of this.circleDsp.values()) {
+			if (dsp.envelope.hasEnergy()) return true;
 		}
 		return false;
 	}
 
-	private getCircleBuffer(circleId: string, barCount: number): Uint8Array {
-		const existing = this.circleBuffers.get(circleId);
-		if (existing && existing.length === barCount) return existing;
-		const next = new Uint8Array(barCount);
-		this.circleBuffers.set(circleId, next);
-		return next;
+	private resetDspState(): void {
+		for (const dsp of this.circleDsp.values()) {
+			dsp.rawBuffer.fill(0);
+			dsp.envelope.reset();
+			dsp.agc.reset();
+		}
 	}
 
-	private getColorLut(circle: CircleConfig): BarColorEntry[] {
-		const barCount = Math.max(1, Math.round(circle.barCount));
-		const key = `${barCount}|${circle.colors.join(',')}`;
+	private getColorLut(circle: CircleConfig, sampleCount: number): BarColorEntry[] {
+		const key = `${sampleCount}|${circle.colors.join(',')}`;
 		const cached = this.colorLutCache.get(circle.id);
 		if (cached && cached.key === key) {
 			return cached.lut;
 		}
-		const lut = buildBarColorLut(circle.colors, barCount);
+		const lut = buildBarColorLut(circle.colors, sampleCount);
 		this.colorLutCache.set(circle.id, { key, lut });
 		return lut;
 	}
 
-	private getPreviewFullBuffer(barCount: number): Uint8Array {
+	private getPreviewFullBuffer(barCount: number): Float32Array {
 		if (this.previewFullBuffer.length !== barCount) {
-			this.previewFullBuffer = new Uint8Array(barCount);
-			this.previewFullBuffer.fill(255);
+			this.previewFullBuffer = new Float32Array(barCount);
+			this.previewFullBuffer.fill(1);
 		}
 		return this.previewFullBuffer;
 	}
 
-	private getPreviewWaveBuffer(barCount: number, phase: number): Uint8Array {
+	private getPreviewWaveBuffer(barCount: number, phase: number): Float32Array {
 		if (this.previewWaveBuffer.length !== barCount) {
-			this.previewWaveBuffer = new Uint8Array(barCount);
+			this.previewWaveBuffer = new Float32Array(barCount);
 		}
 		for (let i = 0; i < barCount; i++) {
-			this.previewWaveBuffer[i] = Math.round(Math.sin(i / 10 + phase) * 110 + 135);
+			this.previewWaveBuffer[i] = Math.sin(i / 8 + phase * 1.4) * 0.35 + 0.5;
 		}
 		return this.previewWaveBuffer;
 	}
 
 	private pruneCaches(circles: readonly CircleConfig[]): void {
-		if (this.circleBuffers.size === circles.length && this.colorLutCache.size === circles.length) {
+		if (this.circleDsp.size === circles.length && this.colorLutCache.size === circles.length) {
 			return;
 		}
 		const activeIds = new Set(circles.map((c) => c.id));
-		for (const id of this.circleBuffers.keys()) {
-			if (!activeIds.has(id)) this.circleBuffers.delete(id);
+		for (const id of this.circleDsp.keys()) {
+			if (!activeIds.has(id)) this.circleDsp.delete(id);
 		}
 		for (const id of this.colorLutCache.keys()) {
 			if (!activeIds.has(id)) this.colorLutCache.delete(id);

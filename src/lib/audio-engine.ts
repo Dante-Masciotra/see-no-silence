@@ -2,11 +2,7 @@ interface WindowWithWebkitAudio extends Window {
 	webkitAudioContext?: typeof AudioContext;
 }
 
-const MIN_FREQ_HZ = 20;
-const MAX_FREQ_HZ = 20000;
-const LOG_MIN_FREQ = Math.log10(MIN_FREQ_HZ);
-const LOG_MAX_FREQ = Math.log10(MAX_FREQ_HZ);
-const LOG_FREQ_SPAN = LOG_MAX_FREQ - LOG_MIN_FREQ;
+const DEFAULT_FFT_SIZE = 4096;
 
 export class AudioEngine {
 	audioContext?: AudioContext;
@@ -14,9 +10,17 @@ export class AudioEngine {
 	audioElement?: HTMLAudioElement;
 	mediaSource?: MediaElementAudioSourceNode;
 	audioUrl?: string;
-	visualData = new Uint8Array(0);
+	private floatFrequencyBuffer = new Float32Array(0);
 	onEnded?: () => void;
 	onError?: (error: unknown) => void;
+
+	get sampleRate(): number {
+		return this.audioContext?.sampleRate ?? 48000;
+	}
+
+	get frequencyBinCount(): number {
+		return this.analyser?.frequencyBinCount ?? DEFAULT_FFT_SIZE / 2;
+	}
 
 	createAudioContext(): boolean {
 		if (typeof window === 'undefined') return false;
@@ -30,7 +34,10 @@ export class AudioEngine {
 			}
 			this.audioContext = new AudioCtor();
 			this.analyser = this.audioContext.createAnalyser();
-			this.analyser.fftSize = 32768;
+			this.analyser.fftSize = DEFAULT_FFT_SIZE;
+			// Temporal smoothing is handled by our frame-rate-independent EnvelopeFollower
+			this.analyser.smoothingTimeConstant = 0;
+			this.floatFrequencyBuffer = new Float32Array(this.analyser.frequencyBinCount);
 		}
 
 		if (!this.audioElement) {
@@ -51,38 +58,14 @@ export class AudioEngine {
 		return true;
 	}
 
-	resetVisualData(length: number): void {
-		this.visualData = new Uint8Array(Math.max(0, Math.round(length)));
-	}
-
-	getDisplayValues(values: Uint8Array, barCount: number, out?: Uint8Array): Uint8Array {
-		const count = Math.max(1, Math.round(barCount));
-		const result = out && out.length === count ? out : new Uint8Array(count);
-
-		if (values.length === 0) {
-			result.fill(0);
-			return result;
+	readFloatFrequencyData(): Float32Array | null {
+		if (!this.analyser) return null;
+		const binCount = this.analyser.frequencyBinCount;
+		if (this.floatFrequencyBuffer.length !== binCount) {
+			this.floatFrequencyBuffer = new Float32Array(binCount);
 		}
-
-		const nyquist = this.audioContext?.sampleRate ? this.audioContext.sampleRate / 2 : 22050;
-		const maxIndex = values.length - 1;
-
-		if (count === 1) {
-			const midFreq = Math.pow(10, LOG_MIN_FREQ + LOG_FREQ_SPAN * 0.5);
-			const index = Math.min(maxIndex, Math.floor((midFreq / nyquist) * values.length));
-			result[0] = values[index];
-			return result;
-		}
-
-		const invDenom = 1 / (count - 1);
-		for (let i = 0; i < count; i++) {
-			const t = i * invDenom;
-			const freq = Math.pow(10, LOG_MIN_FREQ + t * LOG_FREQ_SPAN);
-			const index = Math.min(maxIndex, Math.floor((freq / nyquist) * values.length));
-			result[i] = values[index];
-		}
-
-		return result;
+		this.analyser.getFloatFrequencyData(this.floatFrequencyBuffer);
+		return this.floatFrequencyBuffer;
 	}
 
 	async loadFile(file: File): Promise<boolean> {
@@ -112,9 +95,6 @@ export class AudioEngine {
 
 			if (this.audioElement.paused) {
 				await this.audioElement.play();
-				if (this.analyser) {
-					this.resetVisualData(this.analyser.frequencyBinCount);
-				}
 				return true;
 			}
 
@@ -159,6 +139,6 @@ export class AudioEngine {
 		this.analyser = undefined;
 		this.mediaSource = undefined;
 		this.audioElement = undefined;
-		this.visualData = new Uint8Array(0);
+		this.floatFrequencyBuffer = new Float32Array(0);
 	}
 }

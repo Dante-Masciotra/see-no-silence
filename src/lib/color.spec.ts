@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildBarColorLut, formatBarFillStyle, hexToRgb, rgbToHsl } from './color';
+import {
+	buildBarColorLut,
+	formatBarFillStyle,
+	formatPeakFillStyle,
+	hexToRgb,
+	rgbToHsl
+} from './color';
 
 describe('color utilities', () => {
 	it('parses 3-digit and 6-digit hex colors and rejects invalid values', () => {
@@ -32,13 +38,16 @@ describe('color utilities', () => {
 		expect(lut[0].isNeutral).toBe(true);
 		const fill = formatBarFillStyle(lut[0], 1);
 		expect(fill).toMatch(/^hsl\(0, 0%, \d+\.\d%\)$/);
+		expect(formatPeakFillStyle(lut[0], 0.8)).toMatch(/^hsla\(0, 0%, 96%,/);
 	});
 
-	it('interpolates multi-stop custom gradients across all bars', () => {
-		const lut = buildBarColorLut(['#ff0000', '#0000ff'], 3);
+	it('interpolates multi-stop custom gradients in HSL without muddy gray midpoints', () => {
+		const lut = buildBarColorLut(['#00ffff', '#ff0000'], 3);
 		expect(lut).toHaveLength(3);
-		expect(lut[0].h).toBeCloseTo(0);
-		expect(lut[2].h).toBeCloseTo(240);
-		expect(formatBarFillStyle(lut[0], 0.8)).toMatch(/^hsl\(/);
+		expect(lut[0].h).toBeCloseTo(180);
+		expect(lut[2].h).toBeCloseTo(0);
+		// Midpoint keeps full saturation (not muddy gray s = 0)
+		expect(lut[1].s).toBeCloseTo(100);
+		expect(formatBarFillStyle(lut[1], 0.8)).toMatch(/^hsl\(/);
 	});
 });

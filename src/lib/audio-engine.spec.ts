@@ -1,48 +1,37 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from './audio-engine';
 
-describe('AudioEngine.getDisplayValues', () => {
-	it('handles barCount === 1 without producing NaN', () => {
+describe('AudioEngine', () => {
+	it('reports sensible defaults before AudioContext initialization', () => {
 		const engine = new AudioEngine();
-		const spectrum = new Uint8Array(1024).fill(140);
-		const out = engine.getDisplayValues(spectrum, 1);
-
-		expect(out).toHaveLength(1);
-		expect(out[0]).toBe(140);
+		expect(engine.sampleRate).toBe(48000);
+		expect(engine.frequencyBinCount).toBe(2048);
+		expect(engine.readFloatFrequencyData()).toBeNull();
 	});
 
-	it('returns zeros when input spectrum is empty', () => {
+	it('reads float frequency data into a reused buffer without per-frame reallocation', () => {
 		const engine = new AudioEngine();
-		const out = engine.getDisplayValues(new Uint8Array(0), 16);
+		const mockAnalyser = {
+			frequencyBinCount: 2048,
+			getFloatFrequencyData: vi.fn((arr: Float32Array) => {
+				arr.fill(-42);
+			})
+		} as unknown as AnalyserNode;
 
-		expect(out).toHaveLength(16);
-		expect(Array.from(out).every((v) => v === 0)).toBe(true);
+		engine.analyser = mockAnalyser;
+
+		const first = engine.readFloatFrequencyData();
+		const second = engine.readFloatFrequencyData();
+
+		expect(first).not.toBeNull();
+		expect(second).toBe(first);
+		expect(first?.[0]).toBe(-42);
+		expect(mockAnalyser.getFloatFrequencyData).toHaveBeenCalledTimes(2);
 	});
 
-	it('spans the full logarithmic frequency range regardless of barCount', () => {
+	it('cleans up safely on destroy even when nothing was initialized', () => {
 		const engine = new AudioEngine();
-		const spectrum = new Uint8Array(2048);
-		for (let i = 0; i < spectrum.length; i++) {
-			spectrum[i] = Math.min(255, Math.floor((i / (spectrum.length - 1)) * 255));
-		}
-
-		const bars16 = engine.getDisplayValues(spectrum, 16);
-		const bars64 = engine.getDisplayValues(spectrum, 64);
-
-		// Highest bar in a 16-bar circle should still reach the top end of the spectrum
-		expect(bars16[0]).toBeLessThan(10);
-		expect(bars16[15]).toBeGreaterThan(200);
-		expect(bars64[63]).toBeGreaterThan(200);
-	});
-
-	it('reuses caller-supplied output buffer when length matches', () => {
-		const engine = new AudioEngine();
-		const spectrum = new Uint8Array(512).fill(88);
-		const target = new Uint8Array(32);
-
-		const result = engine.getDisplayValues(spectrum, 32, target);
-		expect(result).toBe(target);
-		expect(target[0]).toBe(88);
-		expect(target[31]).toBe(88);
+		expect(() => engine.destroy()).not.toThrow();
+		expect(engine.analyser).toBeUndefined();
 	});
 });
