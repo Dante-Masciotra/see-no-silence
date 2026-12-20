@@ -21,11 +21,12 @@ An interactive audio visualizer web app that displays music frequencies in a cir
 ### Prerequisites
 
 - Node.js (version 18+)
-- pnpm or npm
+- pnpm
 
 ### Installation
 
 1. Clone the repository:
+
    ```sh
    git clone https://github.com/Dante-Masciotra/see-no-silence.git
    cd see-no-silence
