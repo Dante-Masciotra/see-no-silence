@@ -13,7 +13,7 @@ describe('presets & formatting', () => {
 	it('creates valid circles with unique IDs for every layout preset', () => {
 		expect(LAYOUT_PRESETS.length).toBeGreaterThanOrEqual(4);
 		expect(COLOR_PALETTE_PRESETS.length).toBeGreaterThanOrEqual(5);
-		expect(DEMO_TRACK.url).toBe('/audio/dantes-beatz.wav');
+		expect(DEMO_TRACK.url).toBe("/audio/dantes-beatz.mp3");
 
 		for (const preset of LAYOUT_PRESETS) {
 			const circles = preset.createCircles();
