@@ -7,6 +7,7 @@
 		MIN_INNER_RADIUS,
 		MIN_OUTER_RADIUS,
 		MIN_RING_GAP,
+		type AudioSourceType,
 		type CircleConfig,
 		type EditPreviewMode,
 		type FrequencyBandPreset,
@@ -19,12 +20,20 @@
 		selectedCircleId: string;
 		editPreviewMode: EditPreviewMode;
 		isAudioLive: boolean;
+		hasAudio?: boolean;
+		sourceType?: AudioSourceType;
+		isPlaying?: boolean;
+		collapsed?: boolean;
+		snapEnabled?: boolean;
 		onSelectCircle: (circleId: string) => void;
 		onAddCircle: () => void;
 		onDuplicateCircle: (circleId: string) => void;
 		onRemoveCircle: (circleId: string) => void;
 		onUpdateCircle: (circleId: string, patch: Partial<CircleConfig>) => void;
 		onSetPreviewMode: (mode: EditPreviewMode) => void;
+		onToggleCollapse?: () => void;
+		onToggleSnap?: () => void;
+		onTogglePlayback?: () => void;
 		onClose: () => void;
 	}
 
@@ -34,14 +43,24 @@
 		selectedCircleId,
 		editPreviewMode,
 		isAudioLive,
+		hasAudio = false,
+		sourceType = 'none',
+		isPlaying = false,
+		collapsed = false,
+		snapEnabled = false,
 		onSelectCircle,
 		onAddCircle,
 		onDuplicateCircle,
 		onRemoveCircle,
 		onUpdateCircle,
 		onSetPreviewMode,
+		onToggleCollapse,
+		onToggleSnap,
+		onTogglePlayback,
 		onClose
 	}: Props = $props();
+
+	const selectedIndex = $derived(circles.findIndex((c) => c.id === selectedCircleId));
 
 	function gradientStyle(colors: readonly string[]): string {
 		if (colors.length === 0) {
@@ -72,24 +91,91 @@
 
 <aside
 	aria-label="Circle inspector"
-	class="fixed right-3 bottom-3 left-3 z-40 flex max-h-[48dvh] flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/85 text-zinc-100 shadow-2xl backdrop-blur-xl md:top-20 md:right-4 md:bottom-24 md:left-auto md:max-h-none md:w-80"
+	class="fixed right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-40 flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/90 text-zinc-100 shadow-2xl backdrop-blur-xl md:top-20 md:right-4 md:bottom-24 md:left-auto md:max-h-none md:w-80 {collapsed
+		? hasAudio
+			? 'bottom-[calc(5.75rem+env(safe-area-inset-bottom))]'
+			: 'bottom-[max(0.75rem,env(safe-area-inset-bottom))]'
+		: 'bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-h-[46dvh]'}"
 >
-	<div class="flex items-center justify-between border-b border-white/10 px-4 py-3">
-		<div>
-			<h2 class="text-sm font-semibold text-white">Studio Inspector</h2>
-			<p class="text-[11px] text-zinc-400">Drag handles on canvas · Shift snaps</p>
-		</div>
-		<button
-			type="button"
-			onclick={onClose}
-			aria-label="Close inspector"
-			class="rounded-full px-2 py-1 text-xs text-zinc-400 transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none"
-		>
-			✕
-		</button>
+	<!-- Mobile sheet grab indicator -->
+	<div class="flex justify-center pt-1.5 md:hidden" aria-hidden="true">
+		<span class="h-1 w-9 rounded-full bg-white/20"></span>
 	</div>
 
-	<div class="flex-1 space-y-5 overflow-y-auto px-4 py-3 text-xs">
+	<div
+		class="flex items-center justify-between gap-2 px-3.5 py-2.5 md:border-b md:border-white/10 md:px-4 md:py-3 {collapsed
+			? ''
+			: 'border-b border-white/10'}"
+	>
+		<button
+			type="button"
+			onclick={() => onToggleCollapse?.()}
+			aria-expanded={!collapsed}
+			class="min-w-0 flex-1 text-left focus-visible:outline-none md:pointer-events-none"
+		>
+			<h2 class="truncate text-sm font-semibold text-white">
+				Studio Inspector
+				{#if collapsed && selectedIndex >= 0}
+					<span class="ml-1.5 text-xs font-normal text-zinc-400">
+						· Circle {selectedIndex + 1}
+					</span>
+				{/if}
+			</h2>
+			<p class="text-[11px] text-zinc-400">
+				<span class="md:hidden">
+					{collapsed ? 'Tap to expand controls' : 'Drag handles on canvas · Tap to minimize'}
+				</span>
+				<span class="hidden md:inline">Drag handles on canvas · Shift snaps</span>
+			</p>
+		</button>
+
+		<div class="flex shrink-0 items-center gap-1">
+			{#if hasAudio && !collapsed && onTogglePlayback}
+				<button
+					type="button"
+					onclick={onTogglePlayback}
+					aria-label={sourceType === 'mic'
+						? 'Stop live microphone'
+						: isPlaying
+							? 'Pause audio'
+							: 'Play audio'}
+					class="inline-flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none md:hidden {sourceType ===
+					'mic'
+						? 'bg-rose-600 active:bg-rose-500'
+						: 'bg-violet-600 active:bg-violet-500'}"
+				>
+					{sourceType === 'mic' ? '■' : isPlaying ? '❚❚' : '▶'}
+				</button>
+			{/if}
+
+			{#if onToggleCollapse}
+				<button
+					type="button"
+					onclick={onToggleCollapse}
+					aria-label={collapsed ? 'Expand inspector' : 'Minimize inspector'}
+					aria-expanded={!collapsed}
+					class="inline-flex h-9 w-9 items-center justify-center rounded-full text-sm text-zinc-300 transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-white/15 md:hidden"
+				>
+					{collapsed ? '▲' : '▼'}
+				</button>
+			{/if}
+
+			<button
+				type="button"
+				onclick={onClose}
+				aria-label="Close inspector"
+				class="inline-flex h-9 w-9 items-center justify-center rounded-full text-xs text-zinc-400 transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-white/15 md:h-7 md:w-7"
+			>
+				✕
+			</button>
+		</div>
+	</div>
+
+	<div
+		class="flex-1 touch-pan-y space-y-5 overflow-y-auto overscroll-contain px-4 py-3 text-xs {collapsed
+			? 'hidden md:block'
+			: 'block'}"
+	>
 		{#if isAudioLive}
 			<div
 				class="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-1"
@@ -98,7 +184,8 @@
 					type="button"
 					onclick={() => onSetPreviewMode('live')}
 					aria-pressed={editPreviewMode === 'live'}
-					class="flex-1 rounded-lg py-1.5 text-xs font-medium transition {editPreviewMode === 'live'
+					class="min-h-9 flex-1 rounded-lg py-1.5 text-xs font-medium transition md:min-h-0 {editPreviewMode ===
+					'live'
 						? 'bg-violet-600 text-white'
 						: 'text-zinc-300 hover:text-white'}"
 				>
@@ -108,7 +195,8 @@
 					type="button"
 					onclick={() => onSetPreviewMode('wave')}
 					aria-pressed={editPreviewMode === 'wave'}
-					class="flex-1 rounded-lg py-1.5 text-xs font-medium transition {editPreviewMode === 'wave'
+					class="min-h-9 flex-1 rounded-lg py-1.5 text-xs font-medium transition md:min-h-0 {editPreviewMode ===
+					'wave'
 						? 'bg-violet-600 text-white'
 						: 'text-zinc-300 hover:text-white'}"
 				>
@@ -126,7 +214,7 @@
 				<button
 					type="button"
 					onclick={onAddCircle}
-					class="rounded-full bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-violet-500 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none"
+					class="min-h-8 rounded-full bg-violet-600 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-violet-500 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-violet-500 md:min-h-0 md:px-2.5"
 				>
 					+ Add Circle
 				</button>
@@ -135,7 +223,7 @@
 			<div class="space-y-1.5">
 				{#each circles as circle, index (circle.id)}
 					<div
-						class="flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition {selectedCircleId ===
+						class="flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 transition {selectedCircleId ===
 						circle.id
 							? 'border-violet-400/60 bg-violet-500/15'
 							: 'border-white/10 bg-white/5 hover:border-white/20'}"
@@ -144,7 +232,7 @@
 							type="button"
 							onclick={() => onSelectCircle(circle.id)}
 							aria-pressed={selectedCircleId === circle.id}
-							class="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none"
+							class="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none md:min-h-0"
 						>
 							<span
 								class="h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-white/25"
@@ -162,7 +250,7 @@
 							onclick={() => onDuplicateCircle(circle.id)}
 							aria-label="Duplicate Circle {index + 1}"
 							title="Duplicate"
-							class="rounded p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+							class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white active:bg-white/15 md:h-7 md:w-7"
 						>
 							⧉
 						</button>
@@ -172,7 +260,7 @@
 							disabled={circles.length <= 1}
 							aria-label="Remove Circle {index + 1}"
 							title="Remove"
-							class="rounded p-1 text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-35"
+							class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300 active:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-35 md:h-7 md:w-7"
 						>
 							✕
 						</button>
@@ -184,15 +272,29 @@
 		{#if selectedCircle}
 			<!-- Geometry -->
 			<section class="space-y-3 border-t border-white/10 pt-3">
-				<div class="flex items-center justify-between">
+				<div class="flex items-center justify-between gap-2">
 					<h3 class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">Geometry</h3>
-					<button
-						type="button"
-						onclick={() => onUpdateCircle(selectedCircle.id, { centerX: 0.5, centerY: 0.5 })}
-						class="text-[11px] font-medium text-violet-300 transition hover:text-violet-200"
-					>
-						Center (50%)
-					</button>
+					<div class="flex items-center gap-2">
+						{#if onToggleSnap}
+							<button
+								type="button"
+								onclick={onToggleSnap}
+								aria-pressed={snapEnabled}
+								class="rounded-full px-2.5 py-1 text-[11px] font-medium transition {snapEnabled
+									? 'bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/50'
+									: 'bg-white/5 text-zinc-300 hover:bg-white/10'}"
+							>
+								Snap {snapEnabled ? 'On' : 'Off'}
+							</button>
+						{/if}
+						<button
+							type="button"
+							onclick={() => onUpdateCircle(selectedCircle.id, { centerX: 0.5, centerY: 0.5 })}
+							class="rounded-full px-2 py-1 text-[11px] font-medium text-violet-300 transition hover:bg-white/5 hover:text-violet-200"
+						>
+							Center (50%)
+						</button>
+					</div>
 				</div>
 
 				<div class="space-y-1">
@@ -298,6 +400,7 @@
 						<input
 							id="start-angle"
 							type="number"
+							inputmode="numeric"
 							min="0"
 							max="360"
 							step="1"
@@ -306,7 +409,7 @@
 								onUpdateCircle(selectedCircle.id, {
 									startAngle: parseInt(e.currentTarget.value, 10) || 0
 								})}
-							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-1.5 font-mono text-emerald-300 tabular-nums focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400 focus:outline-none"
+							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-2 font-mono text-base text-emerald-300 tabular-nums focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400 focus:outline-none md:py-1.5 md:text-xs"
 						/>
 					</div>
 
@@ -315,6 +418,7 @@
 						<input
 							id="end-angle"
 							type="number"
+							inputmode="numeric"
 							min="0"
 							max="360"
 							step="1"
@@ -323,7 +427,7 @@
 								onUpdateCircle(selectedCircle.id, {
 									endAngle: parseInt(e.currentTarget.value, 10) || 0
 								})}
-							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-1.5 font-mono text-cyan-300 tabular-nums focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 focus:outline-none"
+							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-2 font-mono text-base text-cyan-300 tabular-nums focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 focus:outline-none md:py-1.5 md:text-xs"
 						/>
 					</div>
 				</div>
@@ -356,7 +460,7 @@
 								onUpdateCircle(selectedCircle.id, {
 									frequencyBand: e.currentTarget.value as FrequencyBandPreset
 								})}
-							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-1.5 text-xs text-white focus:border-violet-400 focus:outline-none"
+							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-2 text-base text-white focus:border-violet-400 focus:outline-none md:py-1.5 md:text-xs"
 						>
 							<option value="full">Full Range</option>
 							<option value="bass">Bass (25–250 Hz)</option>
@@ -374,7 +478,7 @@
 								onUpdateCircle(selectedCircle.id, {
 									symmetry: e.currentTarget.value as SymmetryMode
 								})}
-							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-1.5 text-xs text-white focus:border-violet-400 focus:outline-none"
+							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-2 text-base text-white focus:border-violet-400 focus:outline-none md:py-1.5 md:text-xs"
 						>
 							<option value="mirror">Mirrored</option>
 							<option value="none">Linear</option>
@@ -382,14 +486,14 @@
 					</div>
 				</div>
 
-				<label class="flex cursor-pointer items-center justify-between pt-1">
+				<label class="flex min-h-10 cursor-pointer items-center justify-between pt-1 md:min-h-0">
 					<span class="text-zinc-300">Floating Peak Caps</span>
 					<input
 						type="checkbox"
 						checked={selectedCircle.showPeaks}
 						onchange={(e) =>
 							onUpdateCircle(selectedCircle.id, { showPeaks: e.currentTarget.checked })}
-						class="h-4 w-4 rounded border-white/20 bg-zinc-900 text-violet-600 focus:ring-violet-500"
+						class="h-5 w-5 rounded border-white/20 bg-zinc-900 text-violet-600 focus:ring-violet-500 md:h-4 md:w-4"
 					/>
 				</label>
 			</section>
@@ -401,7 +505,7 @@
 					<button
 						type="button"
 						onclick={() => addColorStop(selectedCircle)}
-						class="text-[11px] font-medium text-violet-300 transition hover:text-violet-200"
+						class="rounded-full px-2 py-1 text-[11px] font-medium text-violet-300 transition hover:bg-white/5 hover:text-violet-200"
 					>
 						+ Add Stop
 					</button>
@@ -413,12 +517,12 @@
 					aria-hidden="true"
 				></div>
 
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-2 md:gap-1.5">
 					{#each COLOR_PALETTE_PRESETS as palette (palette.id)}
 						<button
 							type="button"
 							onclick={() => onUpdateCircle(selectedCircle.id, { colors: [...palette.colors] })}
-							class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-zinc-200 transition hover:border-white/30 hover:bg-white/10"
+							class="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-200 transition hover:border-white/30 hover:bg-white/10 active:bg-white/15 md:min-h-0 md:px-2"
 						>
 							<span
 								class="h-2.5 w-2.5 rounded-full"
@@ -436,21 +540,23 @@
 							<div
 								class="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-zinc-900/90 px-2.5 py-1.5"
 							>
-								<div class="flex items-center gap-2">
+								<div class="flex items-center gap-2.5">
 									<input
 										type="color"
 										aria-label="Color stop {index + 1}"
 										value={color}
 										oninput={(e) => updateColorStop(selectedCircle, index, e.currentTarget.value)}
-										class="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+										class="h-8 w-8 cursor-pointer rounded border-0 bg-transparent p-0 md:h-6 md:w-6"
 									/>
-									<span class="font-mono text-[11px] text-zinc-200 uppercase">{color}</span>
+									<span class="font-mono text-xs text-zinc-200 uppercase md:text-[11px]"
+										>{color}</span
+									>
 								</div>
 								<button
 									type="button"
 									onclick={() => removeColorStop(selectedCircle, index)}
 									aria-label="Remove color stop {color}"
-									class="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300"
+									class="min-h-8 rounded-lg px-2.5 py-1 text-[11px] text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300 active:bg-rose-500/20 md:min-h-0 md:px-1.5 md:py-0.5"
 								>
 									Remove
 								</button>

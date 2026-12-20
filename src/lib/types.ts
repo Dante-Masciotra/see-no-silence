@@ -46,6 +46,7 @@ export const MIN_BAR_COUNT = 8;
 export const MAX_BAR_COUNT = 128;
 export const HANDLE_VISUAL_RADIUS_PX = 10;
 export const HANDLE_HIT_RADIUS_PX = 22;
+export const TOUCH_HANDLE_HIT_RADIUS_PX = 34;
 
 const DEFAULT_CIRCLE_POSITIONS: readonly Point2D[] = [
 	{ x: 0.5, y: 0.5 },

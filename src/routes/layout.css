@@ -1,2 +1,31 @@
 @import 'tailwindcss';
 @plugin '@tailwindcss/forms';
+
+@layer base {
+	html,
+	body {
+		height: 100%;
+		overflow: hidden;
+		overscroll-behavior: none;
+		background-color: #05060d;
+		color: #ffffff;
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	/* Touch-friendly slider thumbs on coarse pointers (phones & tablets) */
+	@media (pointer: coarse) {
+		input[type='range'] {
+			min-height: 28px;
+		}
+
+		input[type='range']::-webkit-slider-thumb {
+			width: 20px;
+			height: 20px;
+		}
+
+		input[type='range']::-moz-range-thumb {
+			width: 20px;
+			height: 20px;
+		}
+	}
+}

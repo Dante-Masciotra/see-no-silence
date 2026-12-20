@@ -40,8 +40,13 @@
 		circles: initialCircles,
 		canvasCursor: 'default',
 		hudVisible: true,
+		mobileMenuOpen: false,
+		inspectorCollapsed: false,
+		snapEnabled: false,
 		isDragOver: false,
 		isFullscreen: false,
+		canFullscreen: false,
+		isPortrait: false,
 		errorMessage: '',
 		liveAnnouncement: ''
 	});
@@ -78,9 +83,14 @@
 			clearTimeout(hudHideTimer);
 			hudHideTimer = null;
 		}
-		if (isAudioLive && !appState.editMode) {
+		if (isAudioLive && !appState.editMode && !appState.mobileMenuOpen && !appState.errorMessage) {
 			hudHideTimer = setTimeout(() => {
-				if (isAudioLive && !appState.editMode) {
+				if (
+					isAudioLive &&
+					!appState.editMode &&
+					!appState.mobileMenuOpen &&
+					!appState.errorMessage
+				) {
 					appState.hudVisible = false;
 				}
 			}, 3200);
@@ -171,7 +181,16 @@
 		const syncViewport = () => {
 			if (!stageContainer) return;
 			const rect = stageContainer.getBoundingClientRect();
-			controller.setViewport(rect.width, rect.height, window.devicePixelRatio || 1);
+			const dpr = Math.min(window.devicePixelRatio || 1, 2);
+			controller.setViewport(rect.width, rect.height, dpr);
+
+			const nextPortrait = rect.height > rect.width;
+			if (nextPortrait !== appState.isPortrait) {
+				appState.isPortrait = nextPortrait;
+				if (appState.activePresetId !== 'custom') {
+					applyLayoutPreset(appState.activePresetId, false);
+				}
+			}
 		};
 
 		syncViewport();
@@ -198,6 +217,10 @@
 	$effect(() => {
 		if (!browser) return;
 
+		appState.canFullscreen = Boolean(
+			document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function'
+		);
+
 		const handleFullscreenChange = () => {
 			appState.isFullscreen = Boolean(document.fullscreenElement);
 		};
@@ -209,6 +232,12 @@
 				target?.tagName === 'TEXTAREA' ||
 				target?.tagName === 'SELECT' ||
 				target?.isContentEditable;
+
+			if (event.key === 'Escape' && appState.mobileMenuOpen) {
+				event.preventDefault();
+				appState.mobileMenuOpen = false;
+				return;
+			}
 
 			if (event.key === 'Escape' && appState.editMode) {
 				event.preventDefault();
@@ -258,7 +287,7 @@
 	});
 
 	$effect(() => {
-		if (appState.editMode || !isAudioLive) {
+		if (appState.editMode || !isAudioLive || appState.mobileMenuOpen || appState.errorMessage) {
 			appState.hudVisible = true;
 			if (hudHideTimer) {
 				clearTimeout(hudHideTimer);
@@ -388,8 +417,10 @@
 
 	function toggleEditMode(): void {
 		appState.editMode = !appState.editMode;
+		appState.mobileMenuOpen = false;
 
 		if (appState.editMode) {
+			appState.inspectorCollapsed = false;
 			if (appState.circles.length === 0) {
 				addCircle();
 			}
@@ -401,21 +432,59 @@
 		}
 	}
 
+	function toggleInspectorCollapse(): void {
+		appState.inspectorCollapsed = !appState.inspectorCollapsed;
+	}
+
+	function toggleSnap(): void {
+		appState.snapEnabled = !appState.snapEnabled;
+		controller.setSnapEnabled(appState.snapEnabled);
+		announce(appState.snapEnabled ? 'Snap to grid enabled.' : 'Snap to grid disabled.');
+	}
+
+	function handleCanvasPointerDown(event: PointerEvent): void {
+		if (appState.editMode) {
+			controller.handleCanvasPointerDown(event);
+			return;
+		}
+
+		if (appState.mobileMenuOpen) {
+			appState.mobileMenuOpen = false;
+			wakeHud();
+			return;
+		}
+
+		if (isAudioLive && event.pointerType !== 'mouse') {
+			if (appState.hudVisible) {
+				event.stopPropagation();
+				appState.hudVisible = false;
+				if (hudHideTimer) {
+					clearTimeout(hudHideTimer);
+					hudHideTimer = null;
+				}
+			} else {
+				wakeHud();
+			}
+		}
+	}
+
 	function setEditPreviewMode(mode: EditPreviewMode): void {
 		appState.editPreviewMode = mode;
 		controller.setEditPreviewMode(mode);
 	}
 
-	function applyLayoutPreset(presetId: string): void {
+	function applyLayoutPreset(presetId: string, shouldAnnounce = true): void {
 		const preset = LAYOUT_PRESETS.find((item) => item.id === presetId);
 		if (!preset) return;
 
-		const nextCircles = preset.createCircles();
+		const nextCircles = preset.createCircles({ isPortrait: appState.isPortrait });
 		appState.circles = nextCircles;
 		appState.selectedCircleId = nextCircles[0]?.id ?? '';
 		appState.activePresetId = preset.id;
 		controller.notifySceneChanged();
-		announce(`Applied ${preset.name} layout.`);
+		if (shouldAnnounce) {
+			announce(`Applied ${preset.name} layout.`);
+		}
 	}
 
 	function addCircle(): void {
@@ -508,8 +577,9 @@
 </script>
 
 <main
-	class="fixed inset-0 overflow-hidden bg-[#05060d] text-white select-none"
+	class="fixed inset-0 h-dvh w-full overflow-hidden bg-[#05060d] text-white select-none"
 	onpointermove={wakeHud}
+	onpointerdown={wakeHud}
 	ondragenter={handleDragEnter}
 	ondragover={handleDragOver}
 	ondragleave={handleDragLeave}
@@ -518,7 +588,7 @@
 	<input
 		bind:this={fileInput}
 		type="file"
-		accept="audio/*"
+		accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.webm"
 		aria-label="Upload audio file"
 		onchange={handleFileInputChange}
 		class="sr-only"
@@ -535,11 +605,11 @@
 				? 'Interactive audio visualizer editor canvas'
 				: 'Real-time circular audio spectrum visualization'}
 			style:cursor={appState.editMode ? appState.canvasCursor : 'default'}
-			onpointerdown={(e) => controller.handleCanvasPointerDown(e)}
+			onpointerdown={handleCanvasPointerDown}
 			onpointermove={(e) => controller.handleCanvasPointerMove(e)}
 			onpointerup={(e) => controller.handleCanvasPointerUp(e)}
 			onpointercancel={(e) => controller.handleCanvasPointerUp(e)}
-			class="h-full w-full {appState.editMode ? 'touch-none' : ''}"
+			class="h-full w-full touch-none"
 		></canvas>
 	</div>
 
@@ -549,6 +619,9 @@
 		sourceType={appState.sourceType}
 		activePresetId={appState.activePresetId}
 		isFullscreen={appState.isFullscreen}
+		canFullscreen={appState.canFullscreen}
+		menuOpen={appState.mobileMenuOpen}
+		onMenuOpenChange={(open) => (appState.mobileMenuOpen = open)}
 		onUploadClick={triggerFileUpload}
 		onDemoClick={startDemoBeat}
 		onMicClick={toggleMicrophone}
@@ -560,14 +633,14 @@
 	{#if appState.errorMessage}
 		<div
 			role="alert"
-			class="fixed top-20 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/90 px-4 py-2.5 text-xs text-rose-100 shadow-xl backdrop-blur-md"
+			class="fixed top-[calc(4.5rem+env(safe-area-inset-top))] left-1/2 z-50 flex w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl border border-rose-500/40 bg-rose-950/90 px-4 py-2.5 text-xs text-rose-100 shadow-xl backdrop-blur-md"
 		>
 			<span class="flex-1">{appState.errorMessage}</span>
 			<button
 				type="button"
 				onclick={clearError}
 				aria-label="Dismiss error"
-				class="rounded-full px-1.5 py-0.5 text-rose-200 hover:bg-white/10"
+				class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-rose-200 hover:bg-white/10"
 			>
 				✕
 			</button>
@@ -589,18 +662,27 @@
 			selectedCircleId={appState.selectedCircleId}
 			editPreviewMode={appState.editPreviewMode}
 			{isAudioLive}
+			hasAudio={appState.sourceType !== 'none'}
+			sourceType={appState.sourceType}
+			isPlaying={appState.isPlaying}
+			collapsed={appState.inspectorCollapsed}
+			snapEnabled={appState.snapEnabled}
 			onSelectCircle={(id) => (appState.selectedCircleId = id)}
 			onAddCircle={addCircle}
 			onDuplicateCircle={duplicateCircle}
 			onRemoveCircle={removeCircle}
 			onUpdateCircle={updateCircle}
 			onSetPreviewMode={setEditPreviewMode}
+			onToggleCollapse={toggleInspectorCollapse}
+			onToggleSnap={toggleSnap}
+			onTogglePlayback={togglePlayback}
 			onClose={toggleEditMode}
 		/>
 	{/if}
 
 	<TransportDock
 		visible={appState.hudVisible || appState.editMode}
+		hideOnMobile={appState.editMode && !appState.inspectorCollapsed}
 		sourceType={appState.sourceType}
 		trackTitle={appState.trackTitle}
 		isPlaying={appState.isPlaying}

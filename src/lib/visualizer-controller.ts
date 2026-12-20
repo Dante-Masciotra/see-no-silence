@@ -5,13 +5,15 @@ import { clamp, getLogicalCanvasPoint } from './geometry';
 import { CircleDragController, getCursorForHandle } from './interaction/circle-drag-controller';
 import { clearCanvas, renderCircularBars } from './renderer/circular-bar';
 import { renderEditOverlay } from './renderer/edit-overlay';
-import type {
-	AudioSourceType,
-	CanvasViewport,
-	CircleConfig,
-	DragHandleType,
-	EditPreviewMode,
-	VisualizerMode
+import {
+	HANDLE_HIT_RADIUS_PX,
+	TOUCH_HANDLE_HIT_RADIUS_PX,
+	type AudioSourceType,
+	type CanvasViewport,
+	type CircleConfig,
+	type DragHandleType,
+	type EditPreviewMode,
+	type VisualizerMode
 } from './types';
 
 interface ColorLutCacheEntry {
@@ -50,6 +52,8 @@ export class VisualizerController {
 	private editOverlayEnabled = false;
 	private editPreviewMode: EditPreviewMode = 'live';
 	private reducedMotion = false;
+	private snapEnabled = false;
+	private lastPointerWasTouch = false;
 	private hoveredHandle: DragHandleType | null = null;
 	private frameId: number | null = null;
 	private lastFrameTime: number | null = null;
@@ -111,6 +115,10 @@ export class VisualizerController {
 
 	setEditPreviewMode(previewMode: EditPreviewMode): void {
 		this.editPreviewMode = previewMode;
+	}
+
+	setSnapEnabled(enabled: boolean): void {
+		this.snapEnabled = enabled;
 	}
 
 	setCanvas(canvas: HTMLCanvasElement | null): void {
@@ -309,11 +317,21 @@ export class VisualizerController {
 	handleCanvasPointerDown(event: PointerEvent | MouseEvent): DragHandleType | null {
 		if (!this.editOverlayEnabled || !this.canvas) return null;
 
+		const isTouch = 'pointerType' in event && event.pointerType === 'touch';
+		this.lastPointerWasTouch = isTouch;
+		const hitRadius = isTouch ? TOUCH_HANDLE_HIT_RADIUS_PX : HANDLE_HIT_RADIUS_PX;
+
 		const point = getLogicalCanvasPoint(this.canvas, event.clientX, event.clientY);
 		const selected = this.getSelectedCircle();
 
 		if (selected) {
-			const handle = this.dragController.startDrag(point.x, point.y, selected, this.viewport);
+			const handle = this.dragController.startDrag(
+				point.x,
+				point.y,
+				selected,
+				this.viewport,
+				hitRadius
+			);
 			if (handle) {
 				this.hoveredHandle = handle;
 				this.callbacks.onCursorChange?.(getCursorForHandle(handle, true));
@@ -345,6 +363,7 @@ export class VisualizerController {
 	handleCanvasPointerMove(event: PointerEvent | MouseEvent): void {
 		if (!this.editOverlayEnabled || !this.canvas) return;
 
+		const isTouch = 'pointerType' in event && event.pointerType === 'touch';
 		const point = getLogicalCanvasPoint(this.canvas, event.clientX, event.clientY);
 		const selected = this.getSelectedCircle();
 
@@ -354,13 +373,15 @@ export class VisualizerController {
 				point.y,
 				selected,
 				this.viewport,
-				event.shiftKey
+				event.shiftKey || this.snapEnabled
 			);
 			if (patch) {
 				this.callbacks.onCircleChange?.(selected.id, patch);
 			}
 			return;
 		}
+
+		if (isTouch) return;
 
 		const nextHover = selected
 			? this.dragController.hitTestHandle(point.x, point.y, selected, this.viewport)
@@ -396,6 +417,9 @@ export class VisualizerController {
 			}
 		}
 		this.dragController.endDrag();
+		if (event && 'pointerType' in event && event.pointerType !== 'mouse') {
+			this.hoveredHandle = null;
+		}
 		if (this.editOverlayEnabled) {
 			this.callbacks.onCursorChange?.(getCursorForHandle(this.hoveredHandle, false));
 		}
@@ -502,7 +526,8 @@ export class VisualizerController {
 				if (selected) {
 					renderEditOverlay(ctx, this.viewport, selected, {
 						hoveredHandle: this.hoveredHandle,
-						activeHandle: this.dragController.activeHandle
+						activeHandle: this.dragController.activeHandle,
+						isTouch: this.lastPointerWasTouch || this.viewport.width < 640
 					});
 				}
 			}
@@ -601,7 +626,8 @@ export class VisualizerController {
 			});
 			renderEditOverlay(ctx, this.viewport, selectedCircle, {
 				hoveredHandle: this.hoveredHandle,
-				activeHandle: this.dragController.activeHandle
+				activeHandle: this.dragController.activeHandle,
+				isTouch: this.lastPointerWasTouch || this.viewport.width < 640
 			});
 		}
 	}

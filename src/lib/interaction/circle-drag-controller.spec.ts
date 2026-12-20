@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getCircleMetrics, getHandlePositions } from '../geometry';
-import { createDefaultCircle, type CanvasViewport } from '../types';
+import { createDefaultCircle, TOUCH_HANDLE_HIT_RADIUS_PX, type CanvasViewport } from '../types';
 import { CircleDragController } from './circle-drag-controller';
 
 describe('CircleDragController', () => {
@@ -93,5 +93,41 @@ describe('CircleDragController', () => {
 
 		const hitMiss = controller.findCircleAtPoint(10, 10, [left, right], viewport);
 		expect(hitMiss).toBeNull();
+	});
+
+	it('supports expanded touch hit radius and selects the closest handle', () => {
+		const controller = new CircleDragController();
+		const circle = createDefaultCircle(0);
+		circle.startAngle = 0;
+		circle.endAngle = 360;
+
+		const mobileViewport: CanvasViewport = { width: 375, height: 667, dpr: 2 };
+		const metrics = getCircleMetrics(mobileViewport.width, mobileViewport.height, circle);
+		const handles = getHandlePositions(metrics, circle);
+
+		// 28px offset misses default 22px mouse radius, but hits 34px touch radius
+		expect(
+			controller.hitTestHandle(handles.center.x + 28, handles.center.y, circle, mobileViewport)
+		).toBeNull();
+		expect(
+			controller.hitTestHandle(
+				handles.center.x + 28,
+				handles.center.y,
+				circle,
+				mobileViewport,
+				TOUCH_HANDLE_HIT_RADIUS_PX
+			)
+		).toBe('center');
+
+		// Tap closer to start handle than end handle selects start (even though end precedes start in HIT_ORDER)
+		expect(
+			controller.startDrag(
+				handles.start.x,
+				handles.start.y - 4,
+				circle,
+				mobileViewport,
+				TOUCH_HANDLE_HIT_RADIUS_PX
+			)
+		).toBe('start');
 	});
 });
