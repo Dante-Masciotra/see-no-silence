@@ -6,11 +6,15 @@ export interface ColorPalettePreset {
 	colors: string[];
 }
 
+export interface LayoutPresetOptions {
+	isPortrait?: boolean;
+}
+
 export interface LayoutPreset {
 	id: string;
 	name: string;
 	description: string;
-	createCircles: () => CircleConfig[];
+	createCircles: (options?: LayoutPresetOptions) => CircleConfig[];
 }
 
 export const DEMO_TRACK = {
@@ -125,58 +129,64 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 	{
 		id: 'twin-arcs',
 		name: 'Twin Orbits',
-		description: 'Balanced left and right rings',
-		createCircles: () => [
-			{
-				id: createCircleId(),
-				startAngle: 0,
-				endAngle: 360,
-				barCount: 64,
-				outerRadius: 0.34,
-				innerRadius: 0.14,
-				centerX: 0.31,
-				centerY: 0.5,
-				colors: ['#06b6d4', '#3b82f6'],
-				frequencyBand: 'bass',
-				symmetry: 'mirror',
-				showPeaks: false
-			},
-			{
-				id: createCircleId(),
-				startAngle: 0,
-				endAngle: 360,
-				barCount: 64,
-				outerRadius: 0.34,
-				innerRadius: 0.14,
-				centerX: 0.69,
-				centerY: 0.5,
-				colors: ['#ec4899', '#fb923c'],
-				frequencyBand: 'highs',
-				symmetry: 'mirror',
-				showPeaks: false
-			}
-		]
+		description: 'Balanced dual rings',
+		createCircles: (options) => {
+			const isPortrait = Boolean(options?.isPortrait);
+			return [
+				{
+					id: createCircleId(),
+					startAngle: 0,
+					endAngle: 360,
+					barCount: 64,
+					outerRadius: isPortrait ? 0.33 : 0.34,
+					innerRadius: 0.14,
+					centerX: isPortrait ? 0.5 : 0.31,
+					centerY: isPortrait ? 0.31 : 0.5,
+					colors: ['#06b6d4', '#3b82f6'],
+					frequencyBand: 'bass',
+					symmetry: 'mirror',
+					showPeaks: false
+				},
+				{
+					id: createCircleId(),
+					startAngle: 0,
+					endAngle: 360,
+					barCount: 64,
+					outerRadius: isPortrait ? 0.33 : 0.34,
+					innerRadius: 0.14,
+					centerX: isPortrait ? 0.5 : 0.69,
+					centerY: isPortrait ? 0.69 : 0.5,
+					colors: ['#ec4899', '#fb923c'],
+					frequencyBand: 'highs',
+					symmetry: 'mirror',
+					showPeaks: false
+				}
+			];
+		}
 	},
 	{
 		id: 'horizon-arc',
 		name: 'Horizon Arc',
 		description: 'Wide panoramic semicircle rising from the stage floor',
-		createCircles: () => [
-			{
-				id: createCircleId(),
-				startAngle: 270,
-				endAngle: 90,
-				barCount: 96,
-				outerRadius: 0.58,
-				innerRadius: 0.24,
-				centerX: 0.5,
-				centerY: 0.78,
-				colors: ['#f43f5e', '#fb923c', '#facc15'],
-				frequencyBand: 'full',
-				symmetry: 'mirror',
-				showPeaks: false
-			}
-		]
+		createCircles: (options) => {
+			const isPortrait = Boolean(options?.isPortrait);
+			return [
+				{
+					id: createCircleId(),
+					startAngle: 270,
+					endAngle: 90,
+					barCount: 96,
+					outerRadius: isPortrait ? 0.46 : 0.58,
+					innerRadius: isPortrait ? 0.2 : 0.24,
+					centerX: 0.5,
+					centerY: isPortrait ? 0.72 : 0.78,
+					colors: ['#f43f5e', '#fb923c', '#facc15'],
+					frequencyBand: 'full',
+					symmetry: 'mirror',
+					showPeaks: false
+				}
+			];
+		}
 	}
 ];
 

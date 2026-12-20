@@ -10,6 +10,7 @@ import {
 export interface EditOverlayState {
 	hoveredHandle: DragHandleType | null;
 	activeHandle: DragHandleType | null;
+	isTouch?: boolean;
 }
 
 const HANDLE_STYLES: Record<DragHandleType, { fill: string; label: string; glyph: string }> = {
@@ -61,10 +62,11 @@ function renderHandle(
 	ctx: CanvasRenderingContext2D,
 	position: Point2D,
 	type: DragHandleType,
-	isHighlighted: boolean
+	isHighlighted: boolean,
+	baseRadius = HANDLE_VISUAL_RADIUS_PX
 ): void {
 	const style = HANDLE_STYLES[type];
-	const radius = isHighlighted ? HANDLE_VISUAL_RADIUS_PX + 2 : HANDLE_VISUAL_RADIUS_PX;
+	const radius = isHighlighted ? baseRadius + 2 : baseRadius;
 
 	ctx.save();
 
@@ -114,7 +116,8 @@ function renderReadoutPill(
 	ctx: CanvasRenderingContext2D,
 	anchor: Point2D,
 	text: string,
-	viewport: CanvasViewport
+	viewport: CanvasViewport,
+	isTouch = false
 ): void {
 	if (typeof ctx.fillText !== 'function' || typeof ctx.measureText !== 'function') return;
 
@@ -125,10 +128,12 @@ function renderReadoutPill(
 	const pillW = textWidth + padX * 2;
 	const pillH = 26;
 
+	const verticalOffset = isTouch ? HANDLE_VISUAL_RADIUS_PX + 30 : HANDLE_VISUAL_RADIUS_PX + 10;
+	const topClearance = 68;
 	const rawX = anchor.x - pillW / 2;
-	const rawY = anchor.y - HANDLE_VISUAL_RADIUS_PX - pillH - 10;
+	const rawY = anchor.y - pillH - verticalOffset;
 	const x = Math.max(8, Math.min(viewport.width - pillW - 8, rawX));
-	const y = rawY < 8 ? anchor.y + HANDLE_VISUAL_RADIUS_PX + 10 : rawY;
+	const y = rawY < topClearance ? anchor.y + verticalOffset : rawY;
 
 	ctx.fillStyle = 'rgba(9, 9, 11, 0.88)';
 	ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
@@ -163,14 +168,22 @@ export function renderEditOverlay(
 	renderGuideRings(ctx, metrics.cx, metrics.cy, metrics.innerRadiusPx, metrics.outerRadiusPx);
 
 	const order: readonly DragHandleType[] = ['center', 'resizeOuter', 'resizeInner', 'start', 'end'];
+	const isTouch = Boolean(state.isTouch);
+	const handleRadius = isTouch ? HANDLE_VISUAL_RADIUS_PX + 2 : HANDLE_VISUAL_RADIUS_PX;
 
 	for (const type of order) {
 		const isHighlighted = state.activeHandle === type || state.hoveredHandle === type;
-		renderHandle(ctx, handles[type], type, isHighlighted);
+		renderHandle(ctx, handles[type], type, isHighlighted, handleRadius);
 	}
 
 	const readoutHandle = state.activeHandle ?? state.hoveredHandle;
 	if (readoutHandle) {
-		renderReadoutPill(ctx, handles[readoutHandle], formatReadout(readoutHandle, circle), viewport);
+		renderReadoutPill(
+			ctx,
+			handles[readoutHandle],
+			formatReadout(readoutHandle, circle),
+			viewport,
+			isTouch
+		);
 	}
 }

@@ -77,19 +77,27 @@ export class CircleDragController {
 		x: number,
 		y: number,
 		circle: CircleConfig,
-		viewport: CanvasViewport
+		viewport: CanvasViewport,
+		hitRadius = this.hitRadius
 	): DragHandleType | null {
 		if (viewport.width <= 0 || viewport.height <= 0) return null;
 		const metrics = getCircleMetrics(viewport.width, viewport.height, circle);
 		const handles = getHandlePositions(metrics, circle);
 
+		let closestHandle: DragHandleType | null = null;
+		let closestDistance = Number.POSITIVE_INFINITY;
+
 		for (const handle of HIT_ORDER) {
-			if (isPointWithinRadius(x, y, handles[handle], this.hitRadius)) {
-				return handle;
+			const target = handles[handle];
+			if (!isPointWithinRadius(x, y, target, hitRadius)) continue;
+			const dist = Math.hypot(x - target.x, y - target.y);
+			if (dist < closestDistance) {
+				closestDistance = dist;
+				closestHandle = handle;
 			}
 		}
 
-		return null;
+		return closestHandle;
 	}
 
 	findCircleAtPoint(
@@ -116,9 +124,10 @@ export class CircleDragController {
 		x: number,
 		y: number,
 		circle: CircleConfig,
-		viewport: CanvasViewport
+		viewport: CanvasViewport,
+		hitRadius = this.hitRadius
 	): DragHandleType | null {
-		const handle = this.hitTestHandle(x, y, circle, viewport);
+		const handle = this.hitTestHandle(x, y, circle, viewport, hitRadius);
 		if (!handle) return null;
 
 		const metrics = getCircleMetrics(viewport.width, viewport.height, circle);

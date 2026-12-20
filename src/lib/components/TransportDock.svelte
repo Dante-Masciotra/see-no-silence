@@ -4,6 +4,7 @@
 
 	interface Props {
 		visible: boolean;
+		hideOnMobile?: boolean;
 		sourceType: AudioSourceType;
 		trackTitle: string;
 		isPlaying: boolean;
@@ -22,6 +23,7 @@
 
 	let {
 		visible,
+		hideOnMobile = false,
 		sourceType,
 		trackTitle,
 		isPlaying,
@@ -44,24 +46,27 @@
 {#if hasAudio}
 	<footer
 		aria-label="Audio transport controls"
-		class="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center p-3 transition-opacity duration-300 sm:p-5 {visible
-			? 'opacity-100'
-			: 'opacity-0'}"
+		inert={!visible}
+		class="pointer-events-none fixed inset-x-0 bottom-0 z-30 justify-center pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] transition-opacity duration-300 sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pl-[max(1.25rem,env(safe-area-inset-left))] {hideOnMobile
+			? 'hidden md:flex'
+			: 'flex'} {visible ? 'opacity-100' : 'opacity-0'}"
 	>
 		<div
-			class="pointer-events-auto flex w-full max-w-2xl flex-col gap-2.5 rounded-2xl border border-white/10 bg-zinc-950/75 px-4 py-3 shadow-2xl backdrop-blur-md"
+			class="flex w-full max-w-2xl flex-col gap-2.5 rounded-2xl border border-white/10 bg-zinc-950/80 px-3 py-2.5 shadow-2xl backdrop-blur-md sm:px-4 sm:py-3 {visible
+				? 'pointer-events-auto'
+				: 'pointer-events-none'}"
 		>
 			{#if sourceType === 'mic'}
 				<div class="flex items-center justify-between gap-3">
-					<div class="flex items-center gap-2.5">
+					<div class="flex min-w-0 items-center gap-2.5">
 						<span
-							class="h-2.5 w-2.5 rounded-full bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.85)] motion-safe:animate-pulse"
+							class="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.85)] motion-safe:animate-pulse"
 							aria-hidden="true"
 						></span>
-						<div>
-							<p class="text-sm font-semibold text-white">Live Microphone Input</p>
-							<p class="text-xs text-zinc-400">
-								Audio output is muted internally to prevent speaker feedback
+						<div class="min-w-0">
+							<p class="truncate text-sm font-semibold text-white">Live Microphone</p>
+							<p class="text-[11px] leading-snug text-zinc-400 sm:text-xs">
+								Output muted internally to prevent feedback
 							</p>
 						</div>
 					</div>
@@ -69,19 +74,19 @@
 					<button
 						type="button"
 						onclick={onStopMic}
-						class="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
+						class="min-h-9 shrink-0 rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none active:bg-rose-500 sm:px-4"
 					>
 						Stop Mic
 					</button>
 				</div>
 			{:else}
-				<div class="flex items-center gap-3">
+				<div class="flex items-center gap-2.5 sm:gap-3">
 					<button
 						type="button"
 						onclick={onTogglePlayback}
 						aria-pressed={isPlaying}
 						aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-						class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-600 text-sm font-bold text-white shadow-md transition hover:bg-violet-500 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 focus-visible:outline-none"
+						class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-violet-600 text-sm font-bold text-white shadow-md transition hover:bg-violet-500 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 focus-visible:outline-none active:bg-violet-500 sm:h-10 sm:w-10"
 					>
 						{isPlaying ? '❚❚' : '▶'}
 					</button>
@@ -92,7 +97,7 @@
 								{trackTitle}
 								{#if sourceType === 'demo'}
 									<span
-										class="ml-1.5 rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
+										class="ml-1 rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
 									>
 										DEMO
 									</span>
@@ -116,16 +121,16 @@
 						/>
 					</div>
 
-					<div class="hidden items-center gap-2 sm:flex">
+					<div class="flex shrink-0 items-center gap-1 sm:gap-2">
 						<button
 							type="button"
 							onclick={onToggleLoop}
 							aria-pressed={loop}
 							aria-label={loop ? 'Disable loop' : 'Enable loop'}
 							title="Loop track"
-							class="rounded-full px-2.5 py-1.5 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none {loop
+							class="inline-flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none sm:h-8 sm:w-8 sm:text-xs {loop
 								? 'bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/50'
-								: 'text-zinc-400 hover:bg-white/10 hover:text-white'}"
+								: 'text-zinc-400 hover:bg-white/10 hover:text-white active:bg-white/15'}"
 						>
 							↻
 						</button>
@@ -136,7 +141,7 @@
 							aria-pressed={muted}
 							aria-label={muted ? 'Unmute audio' : 'Mute audio'}
 							title="Mute (M)"
-							class="rounded-full px-2 py-1.5 text-xs text-zinc-300 transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none"
+							class="inline-flex h-9 w-9 items-center justify-center rounded-full text-sm text-zinc-300 transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-white/15 sm:h-8 sm:w-8 sm:text-xs"
 						>
 							{muted || volume === 0 ? '🔇' : volume < 0.5 ? '🔉' : '🔊'}
 						</button>
@@ -149,7 +154,7 @@
 							step="0.02"
 							value={muted ? 0 : volume}
 							oninput={(e) => onVolumeChange(Number(e.currentTarget.value))}
-							class="h-1.5 w-20 cursor-pointer appearance-none rounded-lg bg-white/15 accent-violet-500"
+							class="hidden h-1.5 w-20 cursor-pointer appearance-none rounded-lg bg-white/15 accent-violet-500 sm:block"
 						/>
 					</div>
 				</div>

@@ -85,6 +85,9 @@ export class AudioEngine {
 			this.audioElement = new Audio();
 			this.audioElement.crossOrigin = 'anonymous';
 			this.audioElement.preload = 'auto';
+			if (typeof this.audioElement.setAttribute === 'function') {
+				this.audioElement.setAttribute('playsinline', '');
+			}
 			this.audioElement.volume = this._volume;
 			this.audioElement.muted = this._muted;
 			this.audioElement.loop = this._loop;
@@ -126,6 +129,7 @@ export class AudioEngine {
 		this.stopPlayback();
 
 		if (!this.createAudioContext() || !this.audioElement) return false;
+		this.unlockAudioContext();
 		this.ensureMediaRoutingConnected();
 
 		if (this.audioUrl) {
@@ -144,6 +148,7 @@ export class AudioEngine {
 		this.stopPlayback();
 
 		if (!this.createAudioContext() || !this.audioElement) return false;
+		this.unlockAudioContext();
 		this.ensureMediaRoutingConnected();
 
 		if (this.audioUrl) {
@@ -313,6 +318,14 @@ export class AudioEngine {
 		this.audioElement = undefined;
 		this.floatFrequencyBuffer = new Float32Array(0);
 		this._sourceType = 'none';
+	}
+
+	private unlockAudioContext(): void {
+		if (this.audioContext && this.audioContext.state === 'suspended') {
+			void this.audioContext.resume().catch(() => {
+				// Will be retried explicitly on play()
+			});
+		}
 	}
 
 	private ensureMediaRoutingConnected(): void {
