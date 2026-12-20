@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
+	import { asset } from '$app/paths';
 	import { onDestroy } from 'svelte';
 	import EmptyStateOverlay from '$lib/components/EmptyStateOverlay.svelte';
 	import InspectorDrawer from '$lib/components/InspectorDrawer.svelte';
@@ -310,7 +311,7 @@
 			addCircle();
 		}
 
-		const loaded = await controller.loadDemo(DEMO_TRACK.url, true);
+		const loaded = await controller.loadDemo(asset(DEMO_TRACK.url), true);
 		if (!loaded) return;
 
 		appState.sourceType = 'demo';
