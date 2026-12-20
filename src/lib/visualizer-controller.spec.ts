@@ -150,7 +150,7 @@ describe('VisualizerController lifecycle, DSP, and edit-while-playing', () => {
 		controller.setCanvas(canvas);
 		controller.setViewport(400, 400, 1);
 
-		const loaded = await controller.loadDemo('/audio/dantes-beatz.wav', true);
+		const loaded = await controller.loadDemo('/audio/dantes-beatz.mp3', true);
 		expect(loaded).toBe(true);
 		expect(controller.currentMode).toBe('playing');
 

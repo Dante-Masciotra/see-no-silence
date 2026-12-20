@@ -15,7 +15,7 @@ export interface LayoutPreset {
 
 export const DEMO_TRACK = {
 	title: "Dante's Beatz",
-	url: '/audio/dantes-beatz.wav'
+	url: '/audio/dantes-beatz.mp3'
 } as const;
 
 export const COLOR_PALETTE_PRESETS: readonly ColorPalettePreset[] = [
