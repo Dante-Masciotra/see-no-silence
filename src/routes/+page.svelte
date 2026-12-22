@@ -8,6 +8,7 @@
 	import TransportDock from '$lib/components/TransportDock.svelte';
 	import { clampAngle, clampBarCount, clampCircleRadii } from '$lib/geometry';
 	import { DEMO_TRACK, LAYOUT_PRESETS } from '$lib/presets';
+	import { moveArrayItem } from '$lib/reorder';
 	import {
 		cloneCircles,
 		createSavedLayout,
@@ -18,12 +19,14 @@
 		parseImportedLayouts,
 		persistSavedLayouts,
 		persistSavedPalettes,
+		sanitizeName,
 		serializeLayoutsForExport,
 		slugifyFilename
 	} from '$lib/storage';
 	import {
 		createCircleId,
 		createDefaultCircle,
+		getCircleDisplayName,
 		type AudioSourceType,
 		type CircleConfig,
 		type EditPreviewMode,
@@ -173,6 +176,9 @@
 		const circle = appState.circles.find((c) => c.id === circleId);
 		if (!circle) return;
 
+		if (patch.name !== undefined) {
+			circle.name = sanitizeName(patch.name, circle.name);
+		}
 		if (patch.startAngle !== undefined) {
 			circle.startAngle = clampAngle(patch.startAngle);
 		}
@@ -268,6 +274,8 @@
 		};
 
 		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+
 			const target = event.target as HTMLElement | null;
 			const isTyping =
 				target?.tagName === 'INPUT' ||
@@ -705,29 +713,45 @@
 
 	function addCircle(): void {
 		const nextCircle = createDefaultCircle(appState.circles.length);
-		appState.circles.push(nextCircle);
+		appState.circles.unshift(nextCircle);
 		appState.selectedCircleId = nextCircle.id;
 		appState.activePresetId = 'custom';
 		controller.notifySceneChanged();
-		announce(`Added circle ${appState.circles.length}.`);
+		announce(`Added ${nextCircle.name} at top of layers.`);
 	}
 
 	function duplicateCircle(circleId: string): void {
-		const source = appState.circles.find((c) => c.id === circleId);
-		if (!source) return;
+		const sourceIndex = appState.circles.findIndex((c) => c.id === circleId);
+		if (sourceIndex === -1) return;
+		const source = appState.circles[sourceIndex];
 
 		const copy: CircleConfig = {
 			...source,
 			id: createCircleId(),
+			name: sanitizeName(
+				`${getCircleDisplayName(source, sourceIndex)} Copy`,
+				`Circle ${appState.circles.length + 1}`
+			),
 			colors: [...source.colors],
 			centerX: Math.min(0.9, source.centerX + 0.06),
 			centerY: Math.min(0.9, source.centerY + 0.06)
 		};
-		appState.circles.push(copy);
+		appState.circles.splice(sourceIndex, 0, copy);
 		appState.selectedCircleId = copy.id;
 		appState.activePresetId = 'custom';
 		controller.notifySceneChanged();
-		announce('Duplicated circle.');
+		announce(`Duplicated ${getCircleDisplayName(source, sourceIndex)}.`);
+	}
+
+	function reorderCircles(fromIndex: number, toIndex: number): void {
+		if (fromIndex === toIndex) return;
+		const moved = appState.circles[fromIndex];
+		if (!moved) return;
+
+		appState.circles = moveArrayItem(appState.circles, fromIndex, toIndex);
+		appState.activePresetId = 'custom';
+		controller.notifySceneChanged();
+		announce(`Moved ${getCircleDisplayName(moved, toIndex)} to position ${toIndex + 1}.`);
 	}
 
 	function removeCircle(circleId: string): void {
@@ -921,6 +945,7 @@
 			onAddCircle={addCircle}
 			onDuplicateCircle={duplicateCircle}
 			onRemoveCircle={removeCircle}
+			onReorderCircles={reorderCircles}
 			onUpdateCircle={updateCircle}
 			onSetPreviewMode={setEditPreviewMode}
 			onSaveLayout={saveCurrentLayout}

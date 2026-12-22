@@ -108,8 +108,8 @@ export class CircleDragController {
 	): CircleConfig | null {
 		if (viewport.width <= 0 || viewport.height <= 0) return null;
 
-		// Search in reverse so topmost circle wins
-		for (let i = circles.length - 1; i >= 0; i--) {
+		// Search front-to-back so index 0 (topmost layer) wins
+		for (let i = 0; i < circles.length; i++) {
 			const circle = circles[i];
 			const metrics = getCircleMetrics(viewport.width, viewport.height, circle);
 			if (isPointInCircleRing(x, y, metrics)) {

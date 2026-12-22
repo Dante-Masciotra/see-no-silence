@@ -96,9 +96,15 @@ export function sanitizeName(value: unknown, fallback = ''): string {
 	return trimmed.slice(0, MAX_NAME_LENGTH);
 }
 
-export function sanitizeCircleConfig(raw: unknown, regenerateId = false): CircleConfig | null {
+export function sanitizeCircleConfig(
+	raw: unknown,
+	regenerateId = false,
+	fallbackIndex = 0
+): CircleConfig | null {
 	if (!raw || typeof raw !== 'object') return null;
 	const data = raw as Record<string, unknown>;
+
+	const name = sanitizeName(data.name, `Circle ${fallbackIndex + 1}`);
 
 	const startAngle =
 		typeof data.startAngle === 'number' && Number.isFinite(data.startAngle)
@@ -157,6 +163,7 @@ export function sanitizeCircleConfig(raw: unknown, regenerateId = false): Circle
 
 	return {
 		id,
+		name,
 		startAngle,
 		endAngle,
 		barCount,
@@ -197,7 +204,7 @@ export function sanitizeSavedLayout(
 
 	const regenerateIds = Boolean(options?.regenerateIds);
 	const circles = data.circles
-		.map((item) => sanitizeCircleConfig(item, regenerateIds))
+		.map((item, idx) => sanitizeCircleConfig(item, regenerateIds, idx))
 		.filter((circle): circle is CircleConfig => circle !== null);
 
 	if (circles.length === 0) return null;

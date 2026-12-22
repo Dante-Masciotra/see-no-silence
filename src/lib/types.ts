@@ -25,6 +25,7 @@ export interface Point2D {
 
 export interface CircleConfig {
 	id: string;
+	name: string;
 	startAngle: number; // 0..360 degrees
 	endAngle: number; // 0..360 degrees
 	barCount: number; // integer >= 1
@@ -82,10 +83,16 @@ export function createCircleId(): string {
 	return `circle-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
+export function getCircleDisplayName(circle: Pick<CircleConfig, 'name'>, index: number): string {
+	const trimmed = circle.name?.trim();
+	return trimmed ? trimmed : `Circle ${index + 1}`;
+}
+
 export function createDefaultCircle(existingCount = 0): CircleConfig {
 	const position = DEFAULT_CIRCLE_POSITIONS[existingCount % DEFAULT_CIRCLE_POSITIONS.length];
 	return {
 		id: createCircleId(),
+		name: `Circle ${existingCount + 1}`,
 		startAngle: 0,
 		endAngle: 360,
 		barCount: 96,

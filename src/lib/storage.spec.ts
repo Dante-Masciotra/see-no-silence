@@ -137,10 +137,10 @@ describe('storage & layout import/export', () => {
 
 	it('exports and imports layouts with full sanitization and clamping', () => {
 		const first = createSavedLayout('Arena', [
-			makeCircle({ barCount: 64, showPeaks: true, symmetry: 'none' })
+			makeCircle({ name: 'Sub Bass Ring', barCount: 64, showPeaks: true, symmetry: 'none' })
 		]);
 		const second = createSavedLayout('Minimal', [
-			makeCircle({ startAngle: 90, endAngle: 270, frequencyBand: 'highs' })
+			makeCircle({ name: 'Treble Arc', startAngle: 90, endAngle: 270, frequencyBand: 'highs' })
 		]);
 		expect(first).not.toBeNull();
 		expect(second).not.toBeNull();
@@ -157,9 +157,11 @@ describe('storage & layout import/export', () => {
 		expect(imported.error).toBeUndefined();
 		expect(imported.layouts).toHaveLength(2);
 		expect(imported.layouts[0].name).toBe('Arena');
+		expect(imported.layouts[0].circles[0].name).toBe('Sub Bass Ring');
 		expect(imported.layouts[0].circles[0].showPeaks).toBe(true);
 		expect(imported.layouts[0].circles[0].symmetry).toBe('none');
 		expect(imported.layouts[1].name).toBe('Minimal');
+		expect(imported.layouts[1].circles[0].name).toBe('Treble Arc');
 		expect(imported.layouts[1].circles[0].frequencyBand).toBe('highs');
 	});
 
