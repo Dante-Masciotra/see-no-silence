@@ -73,6 +73,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerY: 0.5,
 				colors: ['#06b6d4', '#8b5cf6', '#ec4899'],
 				frequencyBands: [...FULL_FREQUENCY_BANDS],
+				audioChannel: 'mid',
 				symmetry: 'mirror',
 				showPeaks: false
 			}
@@ -95,6 +96,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerY: 0.5,
 				colors: ['#f43f5e', '#fb923c'],
 				frequencyBands: ['sub', 'bass'],
+				audioChannel: 'mid',
 				symmetry: 'mirror',
 				showPeaks: false
 			},
@@ -110,6 +112,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerY: 0.5,
 				colors: ['#8b5cf6', '#ec4899', '#38bdf8'],
 				frequencyBands: ['low-mid', 'mid'],
+				audioChannel: 'mid',
 				symmetry: 'mirror',
 				showPeaks: false
 			},
@@ -125,6 +128,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerY: 0.5,
 				colors: ['#06b6d4', '#34d399'],
 				frequencyBands: ['high-mid', 'highs'],
+				audioChannel: 'mid',
 				symmetry: 'mirror',
 				showPeaks: false
 			}
@@ -149,6 +153,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 					centerY: isPortrait ? 0.31 : 0.5,
 					colors: ['#06b6d4', '#3b82f6'],
 					frequencyBands: ['sub', 'bass'],
+					audioChannel: 'mid',
 					symmetry: 'mirror',
 					showPeaks: false
 				},
@@ -164,6 +169,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 					centerY: isPortrait ? 0.69 : 0.5,
 					colors: ['#ec4899', '#fb923c'],
 					frequencyBands: ['high-mid', 'highs'],
+					audioChannel: 'mid',
 					symmetry: 'mirror',
 					showPeaks: false
 				}
@@ -189,11 +195,51 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 					centerY: isPortrait ? 0.72 : 0.78,
 					colors: ['#f43f5e', '#fb923c', '#facc15'],
 					frequencyBands: [...FULL_FREQUENCY_BANDS],
+					audioChannel: 'mid',
 					symmetry: 'mirror',
 					showPeaks: false
 				}
 			];
 		}
+	},
+	{
+		id: 'mid-side-stage',
+		name: 'Mid / Side',
+		description: 'Center mono core (L+R) wrapped by a stereo width halo (L−R)',
+		createCircles: () => [
+			{
+				id: createCircleId(),
+				name: 'Mid Center (L+R)',
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 72,
+				outerRadius: 0.3,
+				innerRadius: 0.14,
+				centerX: 0.5,
+				centerY: 0.5,
+				colors: ['#f43f5e', '#fb923c', '#facc15'],
+				frequencyBands: [...FULL_FREQUENCY_BANDS],
+				audioChannel: 'mid',
+				symmetry: 'mirror',
+				showPeaks: false
+			},
+			{
+				id: createCircleId(),
+				name: 'Side Width (L−R)',
+				startAngle: 0,
+				endAngle: 360,
+				barCount: 96,
+				outerRadius: 0.47,
+				innerRadius: 0.32,
+				centerX: 0.5,
+				centerY: 0.5,
+				colors: ['#06b6d4', '#8b5cf6', '#ec4899'],
+				frequencyBands: [...FULL_FREQUENCY_BANDS],
+				audioChannel: 'side',
+				symmetry: 'mirror',
+				showPeaks: false
+			}
+		]
 	}
 ];
 

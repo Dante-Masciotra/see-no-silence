@@ -209,6 +209,9 @@
 		if (patch.frequencyBands !== undefined) {
 			circle.frequencyBands = normalizeFrequencyBands(patch.frequencyBands);
 		}
+		if (patch.audioChannel !== undefined) {
+			circle.audioChannel = patch.audioChannel;
+		}
 		if (patch.symmetry !== undefined) {
 			circle.symmetry = patch.symmetry;
 		}

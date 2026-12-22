@@ -168,6 +168,49 @@ export function formatFrequencyBandsSummary(bands: readonly FrequencyBandId[]): 
 
 export type FrequencyScale = 'log' | 'mel';
 
+export type AudioChannelMode = 'mid' | 'side' | 'left' | 'right';
+
+export interface AudioChannelMeta {
+	id: AudioChannelMode;
+	label: string;
+	shortLabel: string;
+	formula: string;
+	description: string;
+}
+
+export const AUDIO_CHANNEL_ORDER: readonly AudioChannelMode[] = ['mid', 'side', 'left', 'right'];
+
+export const AUDIO_CHANNEL_META: Record<AudioChannelMode, AudioChannelMeta> = {
+	mid: {
+		id: 'mid',
+		label: 'Mid',
+		shortLabel: 'Mid',
+		formula: 'L + R',
+		description: 'Combined Left & Right center (vocals, kick, bass, snare)'
+	},
+	side: {
+		id: 'side',
+		label: 'Side',
+		shortLabel: 'Side',
+		formula: 'L − R',
+		description: 'Difference of Left & Right (wide synths, reverb, panned stereo)'
+	},
+	left: {
+		id: 'left',
+		label: 'Left',
+		shortLabel: 'L',
+		formula: 'L only',
+		description: 'Isolated Left stereo channel'
+	},
+	right: {
+		id: 'right',
+		label: 'Right',
+		shortLabel: 'R',
+		formula: 'R only',
+		description: 'Isolated Right stereo channel'
+	}
+};
+
 export type SymmetryMode = 'none' | 'mirror';
 
 export interface CanvasViewport {
@@ -193,6 +236,7 @@ export interface CircleConfig {
 	centerY: number; // 0..1 (fraction of viewport height)
 	colors: string[];
 	frequencyBands: FrequencyBandId[];
+	audioChannel: AudioChannelMode;
 	symmetry: SymmetryMode;
 	showPeaks: boolean;
 }
@@ -260,6 +304,7 @@ export function createDefaultCircle(existingCount = 0): CircleConfig {
 		centerY: position.y,
 		colors: [],
 		frequencyBands: [...FULL_FREQUENCY_BANDS],
+		audioChannel: 'mid',
 		symmetry: 'mirror',
 		showPeaks: false
 	};

@@ -144,7 +144,8 @@ describe('storage & layout import/export', () => {
 				name: 'Treble Arc',
 				startAngle: 90,
 				endAngle: 270,
-				frequencyBands: ['sub', 'highs']
+				frequencyBands: ['sub', 'highs'],
+				audioChannel: 'side'
 			})
 		]);
 		expect(first).not.toBeNull();
@@ -165,9 +166,11 @@ describe('storage & layout import/export', () => {
 		expect(imported.layouts[0].circles[0].name).toBe('Sub Bass Ring');
 		expect(imported.layouts[0].circles[0].showPeaks).toBe(true);
 		expect(imported.layouts[0].circles[0].symmetry).toBe('none');
+		expect(imported.layouts[0].circles[0].audioChannel).toBe('mid');
 		expect(imported.layouts[1].name).toBe('Minimal');
 		expect(imported.layouts[1].circles[0].name).toBe('Treble Arc');
 		expect(imported.layouts[1].circles[0].frequencyBands).toEqual(['sub', 'highs']);
+		expect(imported.layouts[1].circles[0].audioChannel).toBe('side');
 	});
 
 	it('accepts single-layout and raw-circle JSON imports while clamping out-of-range fields', () => {
@@ -185,6 +188,7 @@ describe('storage & layout import/export', () => {
 						centerY: 2,
 						colors: ['#abc', 'invalid'],
 						frequencyBand: 'unknown',
+						audioChannel: 'surround',
 						symmetry: 'invalid'
 					}
 				]
@@ -203,19 +207,27 @@ describe('storage & layout import/export', () => {
 		expect(circle.centerY).toBe(1);
 		expect(circle.colors).toEqual(['#aabbcc']);
 		expect(circle.frequencyBands).toEqual([...FULL_FREQUENCY_BANDS]);
+		expect(circle.audioChannel).toBe('mid');
 		expect(circle.symmetry).toBe('mirror');
 
-		// Migrates legacy single-band presets cleanly on import
+		// Migrates legacy single-band presets cleanly on import and preserves valid audio channels
 		const legacy = parseImportedLayouts(
 			JSON.stringify({
 				name: 'Legacy Preset',
-				circles: [{ frequencyBand: 'bass' }, { frequencyBand: 'mids' }, { frequencyBand: 'highs' }]
+				circles: [
+					{ frequencyBand: 'bass', audioChannel: 'left' },
+					{ frequencyBand: 'mids', audioChannel: 'right' },
+					{ frequencyBand: 'highs' }
+				]
 			})
 		);
 		expect(legacy.error).toBeUndefined();
 		expect(legacy.layouts[0].circles[0].frequencyBands).toEqual(['sub', 'bass']);
+		expect(legacy.layouts[0].circles[0].audioChannel).toBe('left');
 		expect(legacy.layouts[0].circles[1].frequencyBands).toEqual(['low-mid', 'mid']);
+		expect(legacy.layouts[0].circles[1].audioChannel).toBe('right');
 		expect(legacy.layouts[0].circles[2].frequencyBands).toEqual(['high-mid', 'highs']);
+		expect(legacy.layouts[0].circles[2].audioChannel).toBe('mid');
 
 		const rawCircles = parseImportedLayouts(JSON.stringify([makeCircle({ barCount: 48 })]));
 		expect(rawCircles.error).toBeUndefined();

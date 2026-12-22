@@ -8,6 +8,7 @@ import { renderEditOverlay } from './renderer/edit-overlay';
 import {
 	HANDLE_HIT_RADIUS_PX,
 	TOUCH_HANDLE_HIT_RADIUS_PX,
+	type AudioChannelMode,
 	type AudioSourceType,
 	type CanvasViewport,
 	type CircleConfig,
@@ -60,6 +61,7 @@ export class VisualizerController {
 
 	private circleDsp = new Map<string, CircleDspState>();
 	private colorLutCache = new Map<string, ColorLutCacheEntry>();
+	private frameFftCache = new Map<AudioChannelMode, Float32Array | null>();
 	private previewFullBuffer = new Float32Array(0);
 	private previewWaveBuffer = new Float32Array(0);
 	private idleRestingBuffer = new Float32Array(0);
@@ -545,14 +547,21 @@ export class VisualizerController {
 		circles: readonly CircleConfig[],
 		dt: number
 	): void {
-		const fftDb = this.audioEngine.readFloatFrequencyData();
-		if (!fftDb) return;
+		this.frameFftCache.clear();
 		const sampleRate = this.audioEngine.sampleRate;
 		const glow = !this.reducedMotion;
 
 		// Paint back-to-front so index 0 is the topmost layer
 		for (let i = circles.length - 1; i >= 0; i--) {
 			const circle = circles[i];
+			const channel: AudioChannelMode = circle.audioChannel ?? 'mid';
+			let fftDb = this.frameFftCache.get(channel);
+			if (fftDb === undefined) {
+				fftDb = this.audioEngine.readFloatFrequencyData(channel);
+				this.frameFftCache.set(channel, fftDb);
+			}
+			if (!fftDb) continue;
+
 			const sampleCount = this.getSampleBarCount(circle);
 			const dsp = this.getCircleDsp(circle.id, sampleCount);
 
