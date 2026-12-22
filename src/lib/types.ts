@@ -38,6 +38,21 @@ export interface CircleConfig {
 	showPeaks: boolean;
 }
 
+export interface SavedLayout {
+	id: string;
+	name: string;
+	circles: CircleConfig[];
+	createdAt: number;
+	updatedAt: number;
+}
+
+export interface SavedColorPalette {
+	id: string;
+	name: string;
+	colors: string[];
+	createdAt: number;
+}
+
 export const MIN_INNER_RADIUS = 0.05;
 export const MIN_OUTER_RADIUS = 0.1;
 export const MAX_OUTER_RADIUS = 0.8;

@@ -11,6 +11,8 @@
 		type CircleConfig,
 		type EditPreviewMode,
 		type FrequencyBandPreset,
+		type SavedColorPalette,
+		type SavedLayout,
 		type SymmetryMode
 	} from '$lib/types';
 
@@ -18,6 +20,9 @@
 		circles: readonly CircleConfig[];
 		selectedCircle: CircleConfig | null;
 		selectedCircleId: string;
+		activePresetId: string;
+		savedLayouts: readonly SavedLayout[];
+		savedPalettes: readonly SavedColorPalette[];
 		editPreviewMode: EditPreviewMode;
 		isAudioLive: boolean;
 		hasAudio?: boolean;
@@ -31,6 +36,14 @@
 		onRemoveCircle: (circleId: string) => void;
 		onUpdateCircle: (circleId: string, patch: Partial<CircleConfig>) => void;
 		onSetPreviewMode: (mode: EditPreviewMode) => void;
+		onSaveLayout: (name: string) => boolean;
+		onApplySavedLayout: (layoutId: string) => void;
+		onDeleteSavedLayout: (layoutId: string) => void;
+		onExportLayouts: () => void;
+		onExportSingleLayout: (layoutId: string) => void;
+		onImportLayoutsClick: () => void;
+		onSavePalette: (name: string, colors: readonly string[]) => boolean;
+		onDeleteSavedPalette: (paletteId: string) => void;
 		onToggleCollapse?: () => void;
 		onToggleSnap?: () => void;
 		onTogglePlayback?: () => void;
@@ -41,6 +54,9 @@
 		circles,
 		selectedCircle,
 		selectedCircleId,
+		activePresetId,
+		savedLayouts,
+		savedPalettes,
 		editPreviewMode,
 		isAudioLive,
 		hasAudio = false,
@@ -54,13 +70,38 @@
 		onRemoveCircle,
 		onUpdateCircle,
 		onSetPreviewMode,
+		onSaveLayout,
+		onApplySavedLayout,
+		onDeleteSavedLayout,
+		onExportLayouts,
+		onExportSingleLayout,
+		onImportLayoutsClick,
+		onSavePalette,
+		onDeleteSavedPalette,
 		onToggleCollapse,
 		onToggleSnap,
 		onTogglePlayback,
 		onClose
 	}: Props = $props();
 
+	let layoutNameDraft = $state('');
+	let paletteNameDraft = $state('');
+
 	const selectedIndex = $derived(circles.findIndex((c) => c.id === selectedCircleId));
+
+	function handleSaveLayoutSubmit(): void {
+		if (!layoutNameDraft.trim() || circles.length === 0) return;
+		if (onSaveLayout(layoutNameDraft)) {
+			layoutNameDraft = '';
+		}
+	}
+
+	function handleSavePaletteSubmit(circle: CircleConfig): void {
+		if (!paletteNameDraft.trim() || circle.colors.length === 0) return;
+		if (onSavePalette(paletteNameDraft, circle.colors)) {
+			paletteNameDraft = '';
+		}
+	}
 
 	function gradientStyle(colors: readonly string[]): string {
 		if (colors.length === 0) {
@@ -205,8 +246,112 @@
 			</div>
 		{/if}
 
+		<!-- Saved Layouts -->
+		<section class="space-y-2.5">
+			<div class="flex items-center justify-between gap-2">
+				<h3 class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+					Saved Layouts{#if savedLayouts.length > 0}
+						({savedLayouts.length}){/if}
+				</h3>
+				<div class="flex items-center gap-1">
+					<button
+						type="button"
+						onclick={onImportLayoutsClick}
+						title="Import layouts from JSON file"
+						class="min-h-8 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-white/15 md:min-h-0 md:px-2"
+					>
+						Import
+					</button>
+					<button
+						type="button"
+						onclick={onExportLayouts}
+						title={savedLayouts.length > 0
+							? `Export all ${savedLayouts.length} saved layout${savedLayouts.length === 1 ? '' : 's'} as JSON`
+							: 'Export current layout as JSON'}
+						class="min-h-8 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-white/15 md:min-h-0 md:px-2"
+					>
+						Export
+					</button>
+				</div>
+			</div>
+
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					handleSaveLayoutSubmit();
+				}}
+				class="flex items-center gap-1.5"
+			>
+				<label class="sr-only" for="save-layout-name">Layout name</label>
+				<input
+					id="save-layout-name"
+					type="text"
+					maxlength="60"
+					placeholder="Save current layout as..."
+					bind:value={layoutNameDraft}
+					class="min-w-0 flex-1 rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-2 text-base text-white placeholder:text-zinc-500 focus:border-violet-400 focus:ring-1 focus:ring-violet-400 focus:outline-none md:py-1.5 md:text-xs"
+				/>
+				<button
+					type="submit"
+					disabled={!layoutNameDraft.trim() || circles.length === 0}
+					class="min-h-10 shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-500 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-0 md:text-[11px]"
+				>
+					Save
+				</button>
+			</form>
+
+			{#if savedLayouts.length > 0}
+				<div class="space-y-1.5">
+					{#each savedLayouts as layout (layout.id)}
+						<div
+							class="flex items-center gap-1 rounded-xl border px-2.5 py-1.5 transition {activePresetId ===
+							layout.id
+								? 'border-violet-400/60 bg-violet-500/15'
+								: 'border-white/10 bg-white/5 hover:border-white/20'}"
+						>
+							<button
+								type="button"
+								onclick={() => onApplySavedLayout(layout.id)}
+								aria-pressed={activePresetId === layout.id}
+								class="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none md:min-h-0"
+							>
+								<span class="truncate font-medium text-white">{layout.name}</span>
+								<span class="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">
+									{layout.circles.length}
+									{layout.circles.length === 1 ? 'ring' : 'rings'}
+								</span>
+							</button>
+
+							<button
+								type="button"
+								onclick={() => onExportSingleLayout(layout.id)}
+								aria-label="Export layout {layout.name}"
+								title="Export layout"
+								class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white active:bg-white/15 md:h-7 md:w-7"
+							>
+								↓
+							</button>
+							<button
+								type="button"
+								onclick={() => onDeleteSavedLayout(layout.id)}
+								aria-label="Delete layout {layout.name}"
+								title="Delete layout"
+								class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300 active:bg-rose-500/20 md:h-7 md:w-7"
+							>
+								✕
+							</button>
+						</div>
+					{/each}
+				</div>
+			{:else}
+				<p class="text-[11px] text-zinc-400">
+					Saved locally in your browser. Export as JSON to back up or share.
+				</p>
+			{/if}
+		</section>
+
 		<!-- Layers -->
-		<section class="space-y-2">
+		<section class="space-y-2 border-t border-white/10 pt-3">
 			<div class="flex items-center justify-between">
 				<h3 class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
 					Layers ({circles.length})
@@ -534,7 +679,70 @@
 					{/each}
 				</div>
 
+				{#if savedPalettes.length > 0}
+					<div class="space-y-1.5">
+						<p class="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+							Saved Palettes
+						</p>
+						<div class="flex flex-wrap gap-2 md:gap-1.5">
+							{#each savedPalettes as palette (palette.id)}
+								<div
+									class="inline-flex min-h-8 items-center rounded-full border border-violet-400/25 bg-violet-500/10 text-[11px] text-zinc-100 transition hover:border-violet-400/50 md:min-h-0"
+								>
+									<button
+										type="button"
+										onclick={() =>
+											onUpdateCircle(selectedCircle.id, { colors: [...palette.colors] })}
+										class="inline-flex min-h-8 items-center gap-1.5 rounded-l-full py-1 pr-1.5 pl-2.5 transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-white/15 md:min-h-0 md:pl-2"
+									>
+										<span
+											class="h-2.5 w-2.5 shrink-0 rounded-full"
+											style:background={gradientStyle(palette.colors)}
+											aria-hidden="true"
+										></span>
+										<span class="max-w-32 truncate">{palette.name}</span>
+									</button>
+									<button
+										type="button"
+										onclick={() => onDeleteSavedPalette(palette.id)}
+										aria-label="Delete palette {palette.name}"
+										title="Delete palette"
+										class="inline-flex h-8 w-7 items-center justify-center rounded-r-full text-[10px] text-zinc-400 transition hover:bg-rose-500/25 hover:text-rose-200 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none active:bg-rose-500/25 md:h-6 md:w-6"
+									>
+										✕
+									</button>
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
+
 				{#if selectedCircle.colors.length > 0}
+					<form
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSavePaletteSubmit(selectedCircle);
+						}}
+						class="flex items-center gap-1.5"
+					>
+						<label class="sr-only" for="save-palette-name">Palette name</label>
+						<input
+							id="save-palette-name"
+							type="text"
+							maxlength="60"
+							placeholder="Save palette as..."
+							bind:value={paletteNameDraft}
+							class="min-w-0 flex-1 rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-2 text-base text-white placeholder:text-zinc-500 focus:border-violet-400 focus:ring-1 focus:ring-violet-400 focus:outline-none md:py-1.5 md:text-xs"
+						/>
+						<button
+							type="submit"
+							disabled={!paletteNameDraft.trim()}
+							class="min-h-10 shrink-0 rounded-lg border border-violet-400/40 bg-violet-600/80 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-500 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none active:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-0 md:text-[11px]"
+						>
+							Save
+						</button>
+					</form>
+
 					<div class="space-y-1.5">
 						{#each selectedCircle.colors as color, index (index)}
 							<div
