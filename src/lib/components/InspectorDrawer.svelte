@@ -113,7 +113,7 @@
 		onClose
 	}: Props = $props();
 
-	let activeTab = $state<'studio' | 'advanced'>('studio');
+	let activeTab = $state<'visual' | 'audio'>('visual');
 	let layoutNameDraft = $state('');
 	let paletteNameDraft = $state('');
 	let editingLayerId = $state<string | null>(null);
@@ -491,34 +491,34 @@
 		<button
 			type="button"
 			role="tab"
-			id="inspector-tab-studio"
-			aria-selected={activeTab === 'studio'}
-			aria-controls="inspector-panel-studio"
-			onclick={() => (activeTab = 'studio')}
+			id="inspector-tab-visual"
+			aria-selected={activeTab === 'visual'}
+			aria-controls="inspector-panel-visual"
+			onclick={() => (activeTab = 'visual')}
 			class="min-h-8 rounded-lg py-1.5 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none md:min-h-0 {activeTab ===
-			'studio'
+			'visual'
 				? 'bg-violet-600 text-white shadow-sm'
 				: 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100'}"
 		>
-			Studio
+			Visual
 		</button>
 		<button
 			type="button"
 			role="tab"
-			id="inspector-tab-advanced"
-			aria-selected={activeTab === 'advanced'}
-			aria-controls="inspector-panel-advanced"
-			onclick={() => (activeTab = 'advanced')}
+			id="inspector-tab-audio"
+			aria-selected={activeTab === 'audio'}
+			aria-controls="inspector-panel-audio"
+			onclick={() => (activeTab = 'audio')}
 			class="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none md:min-h-0 {activeTab ===
-			'advanced'
+			'audio'
 				? 'bg-violet-600 text-white shadow-sm'
 				: 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100'}"
 		>
-			<span>Advanced</span>
+			<span>Audio</span>
 			{#if selectedCircle && selectedCircle.audioChannel !== 'mid'}
 				<span
 					class="rounded px-1 py-0.5 text-[9px] leading-none font-bold uppercase {activeTab ===
-					'advanced'
+					'audio'
 						? 'bg-white/20 text-white'
 						: channelBadgeClass(selectedCircle.audioChannel)}"
 				>
@@ -533,42 +533,42 @@
 			? 'hidden md:block'
 			: 'block'}"
 	>
-		{#if activeTab === 'studio'}
+		{#if isAudioLive}
 			<div
-				id="inspector-panel-studio"
+				class="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-1"
+			>
+				<button
+					type="button"
+					onclick={() => onSetPreviewMode('live')}
+					aria-pressed={editPreviewMode === 'live'}
+					class="min-h-9 flex-1 rounded-lg py-1.5 text-xs font-medium transition md:min-h-0 {editPreviewMode ===
+					'live'
+						? 'bg-violet-600 text-white'
+						: 'text-zinc-300 hover:text-white'}"
+				>
+					Live Audio
+				</button>
+				<button
+					type="button"
+					onclick={() => onSetPreviewMode('wave')}
+					aria-pressed={editPreviewMode === 'wave'}
+					class="min-h-9 flex-1 rounded-lg py-1.5 text-xs font-medium transition md:min-h-0 {editPreviewMode ===
+					'wave'
+						? 'bg-violet-600 text-white'
+						: 'text-zinc-300 hover:text-white'}"
+				>
+					Test Wave
+				</button>
+			</div>
+		{/if}
+
+		{#if activeTab === 'visual'}
+			<div
+				id="inspector-panel-visual"
 				role="tabpanel"
-				aria-labelledby="inspector-tab-studio"
+				aria-labelledby="inspector-tab-visual"
 				class="space-y-5"
 			>
-				{#if isAudioLive}
-					<div
-						class="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-1"
-					>
-						<button
-							type="button"
-							onclick={() => onSetPreviewMode('live')}
-							aria-pressed={editPreviewMode === 'live'}
-							class="min-h-9 flex-1 rounded-lg py-1.5 text-xs font-medium transition md:min-h-0 {editPreviewMode ===
-							'live'
-								? 'bg-violet-600 text-white'
-								: 'text-zinc-300 hover:text-white'}"
-						>
-							Live Audio
-						</button>
-						<button
-							type="button"
-							onclick={() => onSetPreviewMode('wave')}
-							aria-pressed={editPreviewMode === 'wave'}
-							class="min-h-9 flex-1 rounded-lg py-1.5 text-xs font-medium transition md:min-h-0 {editPreviewMode ===
-							'wave'
-								? 'bg-violet-600 text-white'
-								: 'text-zinc-300 hover:text-white'}"
-						>
-							Test Wave
-						</button>
-					</div>
-				{/if}
-
 				<!-- Saved Layouts -->
 				<section class="space-y-2.5">
 					<div class="flex items-center justify-between gap-2">
@@ -958,10 +958,10 @@
 						</div>
 					</section>
 
-					<!-- Arc & Spectrum -->
+					<!-- Arc & Bars -->
 					<section class="space-y-3 border-t border-white/10 pt-3">
 						<h3 class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-							Arc &amp; Spectrum
+							Arc &amp; Bars
 						</h3>
 
 						<div class="grid grid-cols-2 gap-3">
@@ -1020,61 +1020,6 @@
 									onUpdateCircle(selectedCircle.id, { barCount: Number(e.currentTarget.value) })}
 								class="w-full accent-violet-500"
 							/>
-						</div>
-
-						<div class="space-y-2">
-							<div class="flex items-center justify-between gap-2">
-								<span class="text-zinc-300" id="frequency-bands-label">Frequency Bands</span>
-								<div class="flex items-center gap-1.5">
-									<span class="font-mono text-[10px] text-zinc-400 tabular-nums">
-										{formatFrequencyBandsSummary(selectedCircle.frequencyBands)}
-									</span>
-									{#if !isFullFrequencyRange(selectedCircle.frequencyBands)}
-										<button
-											type="button"
-											onclick={() =>
-												onUpdateCircle(selectedCircle.id, {
-													frequencyBands: [...FULL_FREQUENCY_BANDS]
-												})}
-											class="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-medium text-violet-300 transition hover:bg-white/10 hover:text-violet-200 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none"
-										>
-											All
-										</button>
-									{/if}
-								</div>
-							</div>
-							<div
-								role="group"
-								aria-labelledby="frequency-bands-label"
-								class="grid grid-cols-3 gap-1.5"
-							>
-								{#each FREQUENCY_BAND_ORDER as bandId (bandId)}
-									{@const meta = FREQUENCY_BAND_META[bandId]}
-									{@const activeBands = normalizeFrequencyBands(selectedCircle.frequencyBands)}
-									{@const isActive = activeBands.includes(bandId)}
-									{@const isOnlyActive = isActive && activeBands.length === 1}
-									<button
-										type="button"
-										onclick={() => toggleFrequencyBand(selectedCircle, bandId)}
-										aria-pressed={isActive}
-										title={isOnlyActive
-											? `${meta.label} (${meta.rangeLabel}) — at least one band must stay active`
-											: `Toggle ${meta.label} (${meta.rangeLabel})`}
-										class="flex min-h-10 flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 text-center transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none md:min-h-0 {isActive
-											? 'border-violet-400/60 bg-violet-500/20 text-white'
-											: 'border-white/10 bg-zinc-900/90 text-zinc-400 hover:border-white/25 hover:text-zinc-200'}"
-									>
-										<span class="text-[11px] leading-tight font-medium">{meta.label}</span>
-										<span
-											class="mt-0.5 font-mono text-[9px] leading-tight tabular-nums {isActive
-												? 'text-violet-200/80'
-												: 'text-zinc-500'}"
-										>
-											{meta.rangeLabel.replace(' Hz', '')}
-										</span>
-									</button>
-								{/each}
-							</div>
 						</div>
 
 						<div class="space-y-1">
@@ -1320,9 +1265,9 @@
 			</div>
 		{:else}
 			<div
-				id="inspector-panel-advanced"
+				id="inspector-panel-audio"
 				role="tabpanel"
-				aria-labelledby="inspector-tab-advanced"
+				aria-labelledby="inspector-tab-audio"
 				class="space-y-5"
 			>
 				<!-- Active Layer Picker -->
@@ -1360,6 +1305,12 @@
 								></span>
 								<span class="min-w-0 flex-1 truncate font-medium text-white">{displayName}</span>
 								<span
+									class="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300 uppercase"
+									title={formatFrequencyBandsSummary(circle.frequencyBands)}
+								>
+									{formatFrequencyBandsBadge(circle.frequencyBands)}
+								</span>
+								<span
 									class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase {channelBadgeClass(
 										circle.audioChannel
 									)}"
@@ -1373,6 +1324,67 @@
 
 				{#if selectedCircle}
 					{@const activeChannelMeta = AUDIO_CHANNEL_META[selectedCircle.audioChannel]}
+					<!-- Frequency Bands -->
+					<section class="space-y-2.5 border-t border-white/10 pt-3">
+						<div class="flex items-center justify-between gap-2">
+							<h3
+								id="frequency-bands-label"
+								class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase"
+							>
+								Frequency Bands
+							</h3>
+							<div class="flex items-center gap-1.5">
+								<span class="font-mono text-[10px] text-zinc-400 tabular-nums">
+									{formatFrequencyBandsSummary(selectedCircle.frequencyBands)}
+								</span>
+								{#if !isFullFrequencyRange(selectedCircle.frequencyBands)}
+									<button
+										type="button"
+										onclick={() =>
+											onUpdateCircle(selectedCircle.id, {
+												frequencyBands: [...FULL_FREQUENCY_BANDS]
+											})}
+										class="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-medium text-violet-300 transition hover:bg-white/10 hover:text-violet-200 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none"
+									>
+										All
+									</button>
+								{/if}
+							</div>
+						</div>
+						<div
+							role="group"
+							aria-labelledby="frequency-bands-label"
+							class="grid grid-cols-3 gap-1.5"
+						>
+							{#each FREQUENCY_BAND_ORDER as bandId (bandId)}
+								{@const meta = FREQUENCY_BAND_META[bandId]}
+								{@const activeBands = normalizeFrequencyBands(selectedCircle.frequencyBands)}
+								{@const isActive = activeBands.includes(bandId)}
+								{@const isOnlyActive = isActive && activeBands.length === 1}
+								<button
+									type="button"
+									onclick={() => toggleFrequencyBand(selectedCircle, bandId)}
+									aria-pressed={isActive}
+									title={isOnlyActive
+										? `${meta.label} (${meta.rangeLabel}) — at least one band must stay active`
+										: `Toggle ${meta.label} (${meta.rangeLabel})`}
+									class="flex min-h-10 flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 text-center transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none md:min-h-0 {isActive
+										? 'border-violet-400/60 bg-violet-500/20 text-white'
+										: 'border-white/10 bg-zinc-900/90 text-zinc-400 hover:border-white/25 hover:text-zinc-200'}"
+								>
+									<span class="text-[11px] leading-tight font-medium">{meta.label}</span>
+									<span
+										class="mt-0.5 font-mono text-[9px] leading-tight tabular-nums {isActive
+											? 'text-violet-200/80'
+											: 'text-zinc-500'}"
+									>
+										{meta.rangeLabel.replace(' Hz', '')}
+									</span>
+								</button>
+							{/each}
+						</div>
+					</section>
+
 					<!-- Audio Channel (Stereo / Mid-Side Routing) -->
 					<section class="space-y-3 border-t border-white/10 pt-3">
 						<div class="flex items-center justify-between gap-2">
