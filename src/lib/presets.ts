@@ -1,4 +1,4 @@
-import { createCircleId, type CircleConfig } from './types';
+import { createCircleId, FULL_FREQUENCY_BANDS, type CircleConfig } from './types';
 
 export interface ColorPalettePreset {
 	id: string;
@@ -72,7 +72,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerX: 0.5,
 				centerY: 0.5,
 				colors: ['#06b6d4', '#8b5cf6', '#ec4899'],
-				frequencyBand: 'full',
+				frequencyBands: [...FULL_FREQUENCY_BANDS],
 				symmetry: 'mirror',
 				showPeaks: false
 			}
@@ -94,7 +94,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerX: 0.5,
 				centerY: 0.5,
 				colors: ['#f43f5e', '#fb923c'],
-				frequencyBand: 'bass',
+				frequencyBands: ['sub', 'bass'],
 				symmetry: 'mirror',
 				showPeaks: false
 			},
@@ -109,7 +109,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerX: 0.5,
 				centerY: 0.5,
 				colors: ['#8b5cf6', '#ec4899', '#38bdf8'],
-				frequencyBand: 'mids',
+				frequencyBands: ['low-mid', 'mid'],
 				symmetry: 'mirror',
 				showPeaks: false
 			},
@@ -124,7 +124,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				centerX: 0.5,
 				centerY: 0.5,
 				colors: ['#06b6d4', '#34d399'],
-				frequencyBand: 'highs',
+				frequencyBands: ['high-mid', 'highs'],
 				symmetry: 'mirror',
 				showPeaks: false
 			}
@@ -148,7 +148,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 					centerX: isPortrait ? 0.5 : 0.31,
 					centerY: isPortrait ? 0.31 : 0.5,
 					colors: ['#06b6d4', '#3b82f6'],
-					frequencyBand: 'bass',
+					frequencyBands: ['sub', 'bass'],
 					symmetry: 'mirror',
 					showPeaks: false
 				},
@@ -163,7 +163,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 					centerX: isPortrait ? 0.5 : 0.69,
 					centerY: isPortrait ? 0.69 : 0.5,
 					colors: ['#ec4899', '#fb923c'],
-					frequencyBand: 'highs',
+					frequencyBands: ['high-mid', 'highs'],
 					symmetry: 'mirror',
 					showPeaks: false
 				}
@@ -188,7 +188,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 					centerX: 0.5,
 					centerY: isPortrait ? 0.72 : 0.78,
 					colors: ['#f43f5e', '#fb923c', '#facc15'],
-					frequencyBand: 'full',
+					frequencyBands: [...FULL_FREQUENCY_BANDS],
 					symmetry: 'mirror',
 					showPeaks: false
 				}

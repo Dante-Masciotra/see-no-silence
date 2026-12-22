@@ -27,6 +27,7 @@
 		createCircleId,
 		createDefaultCircle,
 		getCircleDisplayName,
+		normalizeFrequencyBands,
 		type AudioSourceType,
 		type CircleConfig,
 		type EditPreviewMode,
@@ -205,8 +206,8 @@
 		if (patch.colors !== undefined) {
 			circle.colors = [...patch.colors];
 		}
-		if (patch.frequencyBand !== undefined) {
-			circle.frequencyBand = patch.frequencyBand;
+		if (patch.frequencyBands !== undefined) {
+			circle.frequencyBands = normalizeFrequencyBands(patch.frequencyBands);
 		}
 		if (patch.symmetry !== undefined) {
 			circle.symmetry = patch.symmetry;
@@ -733,6 +734,7 @@
 				`Circle ${appState.circles.length + 1}`
 			),
 			colors: [...source.colors],
+			frequencyBands: [...source.frequencyBands],
 			centerX: Math.min(0.9, source.centerX + 0.06),
 			centerY: Math.min(0.9, source.centerY + 0.06)
 		};

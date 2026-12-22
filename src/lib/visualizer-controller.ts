@@ -559,7 +559,7 @@ export class VisualizerController {
 			this.spectrumSampler.sample(
 				fftDb,
 				sampleRate,
-				{ barCount: sampleCount, band: circle.frequencyBand },
+				{ barCount: sampleCount, bands: circle.frequencyBands },
 				dsp.rawBuffer
 			);
 			dsp.agc.apply(dsp.rawBuffer, dt);

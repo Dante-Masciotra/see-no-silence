@@ -17,7 +17,7 @@ import {
 	slugifyFilename,
 	type StorageLike
 } from './storage';
-import { createDefaultCircle, type CircleConfig } from './types';
+import { createDefaultCircle, FULL_FREQUENCY_BANDS, type CircleConfig } from './types';
 
 function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
 	const store = new Map<string, string>();
@@ -70,7 +70,7 @@ describe('storage & layout import/export', () => {
 
 	it('persists and loads saved layouts safely from localStorage', () => {
 		const storage = createMemoryStorage();
-		const layout = createSavedLayout('Club Rig', [makeCircle({ frequencyBand: 'bass' })]);
+		const layout = createSavedLayout('Club Rig', [makeCircle({ frequencyBands: ['sub', 'bass'] })]);
 		expect(layout).not.toBeNull();
 		if (!layout) return;
 
@@ -78,7 +78,7 @@ describe('storage & layout import/export', () => {
 		const loaded = loadSavedLayouts(storage);
 		expect(loaded).toHaveLength(1);
 		expect(loaded[0].name).toBe('Club Rig');
-		expect(loaded[0].circles[0].frequencyBand).toBe('bass');
+		expect(loaded[0].circles[0].frequencyBands).toEqual(['sub', 'bass']);
 
 		// Handles malformed JSON gracefully
 		storage.setItem(SAVED_LAYOUTS_STORAGE_KEY, '{broken json');
@@ -140,7 +140,12 @@ describe('storage & layout import/export', () => {
 			makeCircle({ name: 'Sub Bass Ring', barCount: 64, showPeaks: true, symmetry: 'none' })
 		]);
 		const second = createSavedLayout('Minimal', [
-			makeCircle({ name: 'Treble Arc', startAngle: 90, endAngle: 270, frequencyBand: 'highs' })
+			makeCircle({
+				name: 'Treble Arc',
+				startAngle: 90,
+				endAngle: 270,
+				frequencyBands: ['sub', 'highs']
+			})
 		]);
 		expect(first).not.toBeNull();
 		expect(second).not.toBeNull();
@@ -162,7 +167,7 @@ describe('storage & layout import/export', () => {
 		expect(imported.layouts[0].circles[0].symmetry).toBe('none');
 		expect(imported.layouts[1].name).toBe('Minimal');
 		expect(imported.layouts[1].circles[0].name).toBe('Treble Arc');
-		expect(imported.layouts[1].circles[0].frequencyBand).toBe('highs');
+		expect(imported.layouts[1].circles[0].frequencyBands).toEqual(['sub', 'highs']);
 	});
 
 	it('accepts single-layout and raw-circle JSON imports while clamping out-of-range fields', () => {
@@ -197,8 +202,20 @@ describe('storage & layout import/export', () => {
 		expect(circle.centerX).toBe(0);
 		expect(circle.centerY).toBe(1);
 		expect(circle.colors).toEqual(['#aabbcc']);
-		expect(circle.frequencyBand).toBe('full');
+		expect(circle.frequencyBands).toEqual([...FULL_FREQUENCY_BANDS]);
 		expect(circle.symmetry).toBe('mirror');
+
+		// Migrates legacy single-band presets cleanly on import
+		const legacy = parseImportedLayouts(
+			JSON.stringify({
+				name: 'Legacy Preset',
+				circles: [{ frequencyBand: 'bass' }, { frequencyBand: 'mids' }, { frequencyBand: 'highs' }]
+			})
+		);
+		expect(legacy.error).toBeUndefined();
+		expect(legacy.layouts[0].circles[0].frequencyBands).toEqual(['sub', 'bass']);
+		expect(legacy.layouts[0].circles[1].frequencyBands).toEqual(['low-mid', 'mid']);
+		expect(legacy.layouts[0].circles[2].frequencyBands).toEqual(['high-mid', 'highs']);
 
 		const rawCircles = parseImportedLayouts(JSON.stringify([makeCircle({ barCount: 48 })]));
 		expect(rawCircles.error).toBeUndefined();

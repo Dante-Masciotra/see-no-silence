@@ -3,6 +3,7 @@ import { LAYOUT_PRESETS } from './presets';
 import {
 	createCircleId,
 	MAX_BAR_COUNT,
+	normalizeFrequencyBands,
 	type CircleConfig,
 	type FrequencyBandPreset,
 	type SavedColorPalette,
@@ -17,12 +18,6 @@ export const LAYOUT_EXPORT_APP = 'see-no-silence';
 export const LAYOUT_EXPORT_VERSION = 1;
 
 const MAX_NAME_LENGTH = 60;
-const VALID_FREQUENCY_BANDS: ReadonlySet<string> = new Set<FrequencyBandPreset>([
-	'full',
-	'bass',
-	'mids',
-	'highs'
-]);
 const VALID_SYMMETRY_MODES: ReadonlySet<string> = new Set<SymmetryMode>(['none', 'mirror']);
 const RESERVED_LAYOUT_IDS: ReadonlySet<string> = new Set([
 	'custom',
@@ -144,10 +139,13 @@ export function sanitizeCircleConfig(
 				.filter((hex): hex is string => hex !== null)
 		: [];
 
-	const frequencyBand: FrequencyBandPreset =
-		typeof data.frequencyBand === 'string' && VALID_FREQUENCY_BANDS.has(data.frequencyBand)
-			? (data.frequencyBand as FrequencyBandPreset)
-			: 'full';
+	const frequencyBands = Array.isArray(data.frequencyBands)
+		? normalizeFrequencyBands(
+				data.frequencyBands.filter((entry): entry is string => typeof entry === 'string')
+			)
+		: typeof data.frequencyBand === 'string'
+			? normalizeFrequencyBands(data.frequencyBand as FrequencyBandPreset)
+			: normalizeFrequencyBands(undefined);
 
 	const symmetry: SymmetryMode =
 		typeof data.symmetry === 'string' && VALID_SYMMETRY_MODES.has(data.symmetry)
@@ -172,7 +170,7 @@ export function sanitizeCircleConfig(
 		centerX,
 		centerY,
 		colors,
-		frequencyBand,
+		frequencyBands,
 		symmetry,
 		showPeaks
 	};
@@ -185,7 +183,8 @@ export function cloneCircles(
 	return circles.map((circle) => ({
 		...circle,
 		id: regenerateIds ? createCircleId() : circle.id,
-		colors: [...circle.colors]
+		colors: [...circle.colors],
+		frequencyBands: [...circle.frequencyBands]
 	}));
 }
 

@@ -1,21 +1,37 @@
 import { clamp } from '../geometry';
-import type { FrequencyBandPreset, FrequencyScale } from '../types';
+import {
+	FREQUENCY_BAND_META,
+	normalizeFrequencyBands,
+	type FrequencyBandId,
+	type FrequencyBandPreset,
+	type FrequencyScale
+} from '../types';
 
 export interface FrequencyRange {
 	minHz: number;
 	maxHz: number;
 }
 
-export const FREQUENCY_BAND_RANGES: Record<FrequencyBandPreset, FrequencyRange> = {
-	full: { minHz: 30, maxHz: 16000 },
-	bass: { minHz: 25, maxHz: 250 },
-	mids: { minHz: 250, maxHz: 3500 },
-	highs: { minHz: 3500, maxHz: 16000 }
+export const FREQUENCY_BAND_RANGES: Record<FrequencyBandId, FrequencyRange> = {
+	sub: { minHz: FREQUENCY_BAND_META.sub.minHz, maxHz: FREQUENCY_BAND_META.sub.maxHz },
+	bass: { minHz: FREQUENCY_BAND_META.bass.minHz, maxHz: FREQUENCY_BAND_META.bass.maxHz },
+	'low-mid': {
+		minHz: FREQUENCY_BAND_META['low-mid'].minHz,
+		maxHz: FREQUENCY_BAND_META['low-mid'].maxHz
+	},
+	mid: { minHz: FREQUENCY_BAND_META.mid.minHz, maxHz: FREQUENCY_BAND_META.mid.maxHz },
+	'high-mid': {
+		minHz: FREQUENCY_BAND_META['high-mid'].minHz,
+		maxHz: FREQUENCY_BAND_META['high-mid'].maxHz
+	},
+	highs: { minHz: FREQUENCY_BAND_META.highs.minHz, maxHz: FREQUENCY_BAND_META.highs.maxHz }
 };
 
 export interface SpectrumQuery {
 	barCount: number;
-	band: FrequencyBandPreset;
+	bands?: readonly FrequencyBandId[];
+	/** @deprecated Use `bands` instead. Kept for backward compatibility. */
+	band?: FrequencyBandPreset;
 	scale?: FrequencyScale;
 	minDb?: number;
 	maxDb?: number;
@@ -100,6 +116,113 @@ export function computeBandBinSpecs(
 	return specs;
 }
 
+export function mergeFrequencyRanges(bands: readonly FrequencyBandId[]): FrequencyRange[] {
+	const normalized = normalizeFrequencyBands(bands);
+	const merged: FrequencyRange[] = [];
+
+	for (const id of normalized) {
+		const range = FREQUENCY_BAND_RANGES[id];
+		const last = merged[merged.length - 1];
+		if (last && last.maxHz >= range.minHz) {
+			last.maxHz = Math.max(last.maxHz, range.maxHz);
+		} else {
+			merged.push({ minHz: range.minHz, maxHz: range.maxHz });
+		}
+	}
+
+	return merged;
+}
+
+function getRangePerceptualWidth(range: FrequencyRange, scale: FrequencyScale): number {
+	const safeMin = Math.max(10, range.minHz);
+	const safeMax = Math.max(safeMin + 1, range.maxHz);
+	if (scale === 'mel') {
+		return Math.max(1e-6, hzToMel(safeMax) - hzToMel(safeMin));
+	}
+	return Math.max(1e-6, Math.log10(safeMax) - Math.log10(safeMin));
+}
+
+function allocateBarsAcrossRanges(
+	barCount: number,
+	ranges: readonly FrequencyRange[],
+	scale: FrequencyScale
+): number[] {
+	const totalBars = Math.max(1, Math.round(barCount));
+	if (ranges.length <= 1) return [totalBars];
+
+	const weights = ranges.map((range) => getRangePerceptualWidth(range, scale));
+
+	if (totalBars <= ranges.length) {
+		const allocations = new Array<number>(ranges.length).fill(0);
+		const indicesByWeight = weights
+			.map((weight, index) => ({ weight, index }))
+			.sort((a, b) => b.weight - a.weight || a.index - b.index);
+		for (let i = 0; i < totalBars; i++) {
+			allocations[indicesByWeight[i].index] = 1;
+		}
+		return allocations;
+	}
+
+	// Reserve 1 bar per active range so every selected band is visible, then apportion the rest
+	const allocations = new Array<number>(ranges.length).fill(1);
+	const remaining = totalBars - ranges.length;
+	const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+	const remainders: Array<{ index: number; frac: number }> = [];
+	let assigned = 0;
+
+	for (let i = 0; i < ranges.length; i++) {
+		const exact = (remaining * weights[i]) / totalWeight;
+		const whole = Math.floor(exact);
+		allocations[i] += whole;
+		assigned += whole;
+		remainders.push({ index: i, frac: exact - whole });
+	}
+
+	const leftover = remaining - assigned;
+	remainders.sort((a, b) => b.frac - a.frac || a.index - b.index);
+	for (let i = 0; i < leftover; i++) {
+		allocations[remainders[i].index] += 1;
+	}
+
+	return allocations;
+}
+
+export function computeMultiBandBinSpecs(
+	binCount: number,
+	sampleRate: number,
+	barCount: number,
+	bands: readonly FrequencyBandId[],
+	scale: FrequencyScale = 'log',
+	tiltDbPerOctave = DEFAULT_TILT_DB_PER_OCTAVE
+): BandBinSpec[] {
+	const count = Math.max(1, Math.round(barCount));
+	const ranges = mergeFrequencyRanges(bands);
+	if (ranges.length === 1) {
+		return computeBandBinSpecs(binCount, sampleRate, count, ranges[0], scale, tiltDbPerOctave);
+	}
+
+	const allocations = allocateBarsAcrossRanges(count, ranges, scale);
+	const combined: BandBinSpec[] = [];
+
+	for (let i = 0; i < ranges.length; i++) {
+		const subCount = allocations[i];
+		if (subCount <= 0) continue;
+		const subSpecs = computeBandBinSpecs(
+			binCount,
+			sampleRate,
+			subCount,
+			ranges[i],
+			scale,
+			tiltDbPerOctave
+		);
+		for (const spec of subSpecs) {
+			combined.push(spec);
+		}
+	}
+
+	return combined;
+}
+
 export class SpectrumBandSampler {
 	private readonly cache = new Map<string, BandBinSpec[]>();
 
@@ -126,7 +249,8 @@ export class SpectrumBandSampler {
 		const tilt = query.tiltDbPerOctave ?? DEFAULT_TILT_DB_PER_OCTAVE;
 		const gamma = query.gamma ?? DEFAULT_GAMMA;
 
-		const specs = this.getSpecs(fftDb.length, sampleRate, count, query.band, scale, tilt);
+		const normalizedBands = normalizeFrequencyBands(query.bands ?? query.band);
+		const specs = this.getSpecs(fftDb.length, sampleRate, count, normalizedBands, scale, tilt);
 		const maxIndex = fftDb.length - 1;
 
 		for (let i = 0; i < count; i++) {
@@ -182,11 +306,12 @@ export class SpectrumBandSampler {
 		binCount: number,
 		sampleRate: number,
 		barCount: number,
-		band: FrequencyBandPreset,
+		bands: readonly FrequencyBandId[],
 		scale: FrequencyScale,
 		tilt: number
 	): BandBinSpec[] {
-		const key = `${binCount}|${Math.round(sampleRate)}|${barCount}|${band}|${scale}|${tilt}`;
+		const bandKey = bands.join(',');
+		const key = `${binCount}|${Math.round(sampleRate)}|${barCount}|${bandKey}|${scale}|${tilt}`;
 		const existing = this.cache.get(key);
 		if (existing) return existing;
 
@@ -197,14 +322,7 @@ export class SpectrumBandSampler {
 			}
 		}
 
-		const specs = computeBandBinSpecs(
-			binCount,
-			sampleRate,
-			barCount,
-			FREQUENCY_BAND_RANGES[band],
-			scale,
-			tilt
-		);
+		const specs = computeMultiBandBinSpecs(binCount, sampleRate, barCount, bands, scale, tilt);
 		this.cache.set(key, specs);
 		return specs;
 	}

@@ -3,6 +3,11 @@
 	import { COLOR_PALETTE_PRESETS } from '$lib/presets';
 	import { moveArrayItem, resolveDragTargetIndex } from '$lib/reorder';
 	import {
+		formatFrequencyBandsBadge,
+		formatFrequencyBandsSummary,
+		FREQUENCY_BAND_META,
+		FREQUENCY_BAND_ORDER,
+		FULL_FREQUENCY_BANDS,
 		getCircleDisplayName,
 		MAX_BAR_COUNT,
 		MAX_OUTER_RADIUS,
@@ -10,10 +15,11 @@
 		MIN_INNER_RADIUS,
 		MIN_OUTER_RADIUS,
 		MIN_RING_GAP,
+		normalizeFrequencyBands,
 		type AudioSourceType,
 		type CircleConfig,
 		type EditPreviewMode,
-		type FrequencyBandPreset,
+		type FrequencyBandId,
 		type SavedColorPalette,
 		type SavedLayout,
 		type SymmetryMode
@@ -353,6 +359,24 @@
 		const next = circle.colors.filter((_, i) => i !== index);
 		onUpdateCircle(circle.id, { colors: next });
 	}
+
+	function isFullFrequencyRange(bands: readonly FrequencyBandId[]): boolean {
+		return normalizeFrequencyBands(bands).length === FREQUENCY_BAND_ORDER.length;
+	}
+
+	function toggleFrequencyBand(circle: CircleConfig, band: FrequencyBandId): void {
+		const current = normalizeFrequencyBands(circle.frequencyBands);
+		if (current.includes(band)) {
+			if (current.length <= 1) return;
+			onUpdateCircle(circle.id, {
+				frequencyBands: current.filter((item) => item !== band)
+			});
+		} else {
+			onUpdateCircle(circle.id, {
+				frequencyBands: normalizeFrequencyBands([...current, band])
+			});
+		}
+	}
 </script>
 
 <aside
@@ -682,8 +706,9 @@
 									<span class="truncate font-medium text-white">{displayName}</span>
 									<span
 										class="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300 uppercase"
+										title={formatFrequencyBandsSummary(circle.frequencyBands)}
 									>
-										{circle.frequencyBand}
+										{formatFrequencyBandsBadge(circle.frequencyBands)}
 									</span>
 								</button>
 							{/if}
@@ -903,40 +928,75 @@
 					/>
 				</div>
 
-				<div class="grid grid-cols-2 gap-3">
-					<div class="space-y-1">
-						<label class="text-zinc-300" for="frequency-band">Frequency Band</label>
-						<select
-							id="frequency-band"
-							value={selectedCircle.frequencyBand}
-							onchange={(e) =>
-								onUpdateCircle(selectedCircle.id, {
-									frequencyBand: e.currentTarget.value as FrequencyBandPreset
-								})}
-							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-2 text-base text-white focus:border-violet-400 focus:outline-none md:py-1.5 md:text-xs"
-						>
-							<option value="full">Full Range</option>
-							<option value="bass">Bass (25–250 Hz)</option>
-							<option value="mids">Mids (250–3.5k)</option>
-							<option value="highs">Highs (3.5k–16k)</option>
-						</select>
+				<div class="space-y-2">
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-zinc-300" id="frequency-bands-label">Frequency Bands</span>
+						<div class="flex items-center gap-1.5">
+							<span class="font-mono text-[10px] text-zinc-400 tabular-nums">
+								{formatFrequencyBandsSummary(selectedCircle.frequencyBands)}
+							</span>
+							{#if !isFullFrequencyRange(selectedCircle.frequencyBands)}
+								<button
+									type="button"
+									onclick={() =>
+										onUpdateCircle(selectedCircle.id, {
+											frequencyBands: [...FULL_FREQUENCY_BANDS]
+										})}
+									class="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-medium text-violet-300 transition hover:bg-white/10 hover:text-violet-200 focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none"
+								>
+									All
+								</button>
+							{/if}
+						</div>
 					</div>
+					<div
+						role="group"
+						aria-labelledby="frequency-bands-label"
+						class="grid grid-cols-3 gap-1.5"
+					>
+						{#each FREQUENCY_BAND_ORDER as bandId (bandId)}
+							{@const meta = FREQUENCY_BAND_META[bandId]}
+							{@const activeBands = normalizeFrequencyBands(selectedCircle.frequencyBands)}
+							{@const isActive = activeBands.includes(bandId)}
+							{@const isOnlyActive = isActive && activeBands.length === 1}
+							<button
+								type="button"
+								onclick={() => toggleFrequencyBand(selectedCircle, bandId)}
+								aria-pressed={isActive}
+								title={isOnlyActive
+									? `${meta.label} (${meta.rangeLabel}) — at least one band must stay active`
+									: `Toggle ${meta.label} (${meta.rangeLabel})`}
+								class="flex min-h-10 flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 text-center transition focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none md:min-h-0 {isActive
+									? 'border-violet-400/60 bg-violet-500/20 text-white'
+									: 'border-white/10 bg-zinc-900/90 text-zinc-400 hover:border-white/25 hover:text-zinc-200'}"
+							>
+								<span class="text-[11px] leading-tight font-medium">{meta.label}</span>
+								<span
+									class="mt-0.5 font-mono text-[9px] leading-tight tabular-nums {isActive
+										? 'text-violet-200/80'
+										: 'text-zinc-500'}"
+								>
+									{meta.rangeLabel.replace(' Hz', '')}
+								</span>
+							</button>
+						{/each}
+					</div>
+				</div>
 
-					<div class="space-y-1">
-						<label class="text-zinc-300" for="symmetry-mode">Symmetry</label>
-						<select
-							id="symmetry-mode"
-							value={selectedCircle.symmetry}
-							onchange={(e) =>
-								onUpdateCircle(selectedCircle.id, {
-									symmetry: e.currentTarget.value as SymmetryMode
-								})}
-							class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-2 text-base text-white focus:border-violet-400 focus:outline-none md:py-1.5 md:text-xs"
-						>
-							<option value="mirror">Mirrored</option>
-							<option value="none">Linear</option>
-						</select>
-					</div>
+				<div class="space-y-1">
+					<label class="text-zinc-300" for="symmetry-mode">Symmetry</label>
+					<select
+						id="symmetry-mode"
+						value={selectedCircle.symmetry}
+						onchange={(e) =>
+							onUpdateCircle(selectedCircle.id, {
+								symmetry: e.currentTarget.value as SymmetryMode
+							})}
+						class="w-full rounded-lg border border-white/15 bg-zinc-900 px-2 py-2 text-base text-white focus:border-violet-400 focus:outline-none md:py-1.5 md:text-xs"
+					>
+						<option value="mirror">Mirrored</option>
+						<option value="none">Linear</option>
+					</select>
 				</div>
 
 				<label class="flex min-h-10 cursor-pointer items-center justify-between pt-1 md:min-h-0">
@@ -1182,7 +1242,7 @@
 		></span>
 		<span class="min-w-0 flex-1 truncate font-medium text-white">{displayName}</span>
 		<span class="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-200 uppercase">
-			{draggedLayer.frequencyBand}
+			{formatFrequencyBandsBadge(draggedLayer.frequencyBands)}
 		</span>
 	</div>
 {:else if dragState?.active && draggedColor}
