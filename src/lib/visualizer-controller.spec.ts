@@ -182,4 +182,41 @@ describe('VisualizerController lifecycle, DSP, and edit-while-playing', () => {
 		expect(controller.currentMode).toBe('idle');
 		expect(rafQueue.size).toBe(0);
 	});
+
+	it('renders layers back-to-front so index 0 is painted last (topmost)', () => {
+		const topLayer = createDefaultCircle(0);
+		topLayer.centerX = 0.25;
+		topLayer.centerY = 0.5;
+		topLayer.barCount = 8;
+
+		const bottomLayer = createDefaultCircle(1);
+		bottomLayer.centerX = 0.75;
+		bottomLayer.centerY = 0.5;
+		bottomLayer.barCount = 8;
+
+		const mockEngine = {
+			sampleRate: 48000,
+			sourceType: 'none',
+			isMicActive: false,
+			stopPlayback: vi.fn(),
+			destroy: vi.fn()
+		} as unknown as AudioEngine;
+
+		const { canvas, ctx } = createMockCanvas();
+		const controller = new VisualizerController(
+			{
+				getCircles: () => [topLayer, bottomLayer],
+				getSelectedCircleId: () => topLayer.id
+			},
+			mockEngine
+		);
+
+		controller.setCanvas(canvas);
+		controller.setViewport(800, 600, 1);
+
+		const translatedX = ctx.translate.mock.calls.map(([x]) => x as number);
+		expect(translatedX).toEqual([600, 200]);
+
+		controller.destroy();
+	});
 });

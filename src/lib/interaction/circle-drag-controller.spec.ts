@@ -95,6 +95,24 @@ describe('CircleDragController', () => {
 		expect(hitMiss).toBeNull();
 	});
 
+	it('prefers index 0 (top of layer list) when overlapping circles share a hit point', () => {
+		const controller = new CircleDragController();
+		const topLayer = createDefaultCircle(0);
+		topLayer.centerX = 0.5;
+		topLayer.centerY = 0.5;
+		topLayer.innerRadius = 0.15;
+		topLayer.outerRadius = 0.35;
+
+		const bottomLayer = createDefaultCircle(0);
+		bottomLayer.centerX = 0.5;
+		bottomLayer.centerY = 0.5;
+		bottomLayer.innerRadius = 0.15;
+		bottomLayer.outerRadius = 0.35;
+
+		const hit = controller.findCircleAtPoint(400 + 140, 300, [topLayer, bottomLayer], viewport);
+		expect(hit?.id).toBe(topLayer.id);
+	});
+
 	it('supports expanded touch hit radius and selects the closest handle', () => {
 		const controller = new CircleDragController();
 		const circle = createDefaultCircle(0);

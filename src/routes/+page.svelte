@@ -1,19 +1,37 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { asset } from '$app/paths';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import EmptyStateOverlay from '$lib/components/EmptyStateOverlay.svelte';
 	import InspectorDrawer from '$lib/components/InspectorDrawer.svelte';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import TransportDock from '$lib/components/TransportDock.svelte';
 	import { clampAngle, clampBarCount, clampCircleRadii } from '$lib/geometry';
 	import { DEMO_TRACK, LAYOUT_PRESETS } from '$lib/presets';
+	import { moveArrayItem } from '$lib/reorder';
+	import {
+		cloneCircles,
+		createSavedLayout,
+		createSavedPalette,
+		loadSavedLayouts,
+		loadSavedPalettes,
+		mergeImportedLayouts,
+		parseImportedLayouts,
+		persistSavedLayouts,
+		persistSavedPalettes,
+		sanitizeName,
+		serializeLayoutsForExport,
+		slugifyFilename
+	} from '$lib/storage';
 	import {
 		createCircleId,
 		createDefaultCircle,
+		getCircleDisplayName,
 		type AudioSourceType,
 		type CircleConfig,
-		type EditPreviewMode
+		type EditPreviewMode,
+		type SavedColorPalette,
+		type SavedLayout
 	} from '$lib/types';
 	import { VisualizerController } from '$lib/visualizer-controller';
 
@@ -23,6 +41,7 @@
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let stageContainer = $state<HTMLDivElement | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
+	let layoutImportInput = $state<HTMLInputElement | null>(null);
 
 	const appState = $state({
 		sourceType: 'none' as AudioSourceType,
@@ -36,6 +55,8 @@
 		editMode: false,
 		editPreviewMode: 'live' as EditPreviewMode,
 		activePresetId: initialPreset.id,
+		savedLayouts: [] as SavedLayout[],
+		savedPalettes: [] as SavedColorPalette[],
 		selectedCircleId: initialCircles[0]?.id ?? '',
 		circles: initialCircles,
 		canvasCursor: 'default',
@@ -48,10 +69,12 @@
 		canFullscreen: false,
 		isPortrait: false,
 		errorMessage: '',
+		statusMessage: '',
 		liveAnnouncement: ''
 	});
 
 	let hudHideTimer: ReturnType<typeof setTimeout> | null = null;
+	let statusHideTimer: ReturnType<typeof setTimeout> | null = null;
 	let dragDepth = 0;
 
 	const selectedCircle = $derived(
@@ -64,7 +87,29 @@
 		appState.liveAnnouncement = message;
 	}
 
+	function showStatus(message: string): void {
+		appState.errorMessage = '';
+		appState.statusMessage = message;
+		announce(message);
+		if (statusHideTimer) {
+			clearTimeout(statusHideTimer);
+		}
+		statusHideTimer = setTimeout(() => {
+			appState.statusMessage = '';
+			statusHideTimer = null;
+		}, 3000);
+	}
+
+	function clearStatus(): void {
+		appState.statusMessage = '';
+		if (statusHideTimer) {
+			clearTimeout(statusHideTimer);
+			statusHideTimer = null;
+		}
+	}
+
 	function showError(error: unknown): void {
+		clearStatus();
 		const message =
 			error instanceof Error && error.message
 				? error.message
@@ -131,6 +176,9 @@
 		const circle = appState.circles.find((c) => c.id === circleId);
 		if (!circle) return;
 
+		if (patch.name !== undefined) {
+			circle.name = sanitizeName(patch.name, circle.name);
+		}
 		if (patch.startAngle !== undefined) {
 			circle.startAngle = clampAngle(patch.startAngle);
 		}
@@ -187,7 +235,7 @@
 			const nextPortrait = rect.height > rect.width;
 			if (nextPortrait !== appState.isPortrait) {
 				appState.isPortrait = nextPortrait;
-				if (appState.activePresetId !== 'custom') {
+				if (LAYOUT_PRESETS.some((preset) => preset.id === appState.activePresetId)) {
 					applyLayoutPreset(appState.activePresetId, false);
 				}
 			}
@@ -226,6 +274,8 @@
 		};
 
 		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+
 			const target = event.target as HTMLElement | null;
 			const isTyping =
 				target?.tagName === 'INPUT' ||
@@ -298,8 +348,14 @@
 		}
 	});
 
+	onMount(() => {
+		appState.savedLayouts = loadSavedLayouts();
+		appState.savedPalettes = loadSavedPalettes();
+	});
+
 	onDestroy(() => {
 		if (hudHideTimer) clearTimeout(hudHideTimer);
+		if (statusHideTimer) clearTimeout(statusHideTimer);
 		if (!browser) return;
 		controller.destroy();
 	});
@@ -474,44 +530,228 @@
 	}
 
 	function applyLayoutPreset(presetId: string, shouldAnnounce = true): void {
-		const preset = LAYOUT_PRESETS.find((item) => item.id === presetId);
-		if (!preset) return;
+		const builtInPreset = LAYOUT_PRESETS.find((item) => item.id === presetId);
+		if (builtInPreset) {
+			const nextCircles = builtInPreset.createCircles({ isPortrait: appState.isPortrait });
+			appState.circles = nextCircles;
+			appState.selectedCircleId = nextCircles[0]?.id ?? '';
+			appState.activePresetId = builtInPreset.id;
+			controller.notifySceneChanged();
+			if (shouldAnnounce) {
+				announce(`Applied ${builtInPreset.name} layout.`);
+			}
+			return;
+		}
 
-		const nextCircles = preset.createCircles({ isPortrait: appState.isPortrait });
+		const savedLayout = appState.savedLayouts.find((item) => item.id === presetId);
+		if (!savedLayout) return;
+
+		const nextCircles = cloneCircles(savedLayout.circles, true);
 		appState.circles = nextCircles;
 		appState.selectedCircleId = nextCircles[0]?.id ?? '';
-		appState.activePresetId = preset.id;
+		appState.activePresetId = savedLayout.id;
 		controller.notifySceneChanged();
 		if (shouldAnnounce) {
-			announce(`Applied ${preset.name} layout.`);
+			announce(`Applied saved layout ${savedLayout.name}.`);
 		}
+	}
+
+	function saveCurrentLayout(name: string): boolean {
+		const saved = createSavedLayout(name, appState.circles);
+		if (!saved) {
+			showError(new Error('Enter a name and have at least one circle to save a layout.'));
+			return false;
+		}
+
+		const nextLayouts = [saved, ...appState.savedLayouts];
+		if (!persistSavedLayouts(nextLayouts)) {
+			showError(new Error('Could not save layout to local storage.'));
+			return false;
+		}
+
+		appState.savedLayouts = nextLayouts;
+		appState.activePresetId = saved.id;
+		showStatus(`Saved layout "${saved.name}".`);
+		return true;
+	}
+
+	function deleteSavedLayout(layoutId: string): void {
+		const target = appState.savedLayouts.find((layout) => layout.id === layoutId);
+		if (!target) return;
+
+		const nextLayouts = appState.savedLayouts.filter((layout) => layout.id !== layoutId);
+		if (!persistSavedLayouts(nextLayouts)) {
+			showError(new Error('Could not update local storage.'));
+			return;
+		}
+
+		appState.savedLayouts = nextLayouts;
+		if (appState.activePresetId === layoutId) {
+			appState.activePresetId = 'custom';
+		}
+		showStatus(`Deleted layout "${target.name}".`);
+	}
+
+	function downloadJsonFile(filename: string, content: string): void {
+		if (!browser) return;
+		const blob = new Blob([content], { type: 'application/json' });
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = filename;
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	}
+
+	function exportLayouts(): void {
+		if (appState.savedLayouts.length > 0) {
+			const json = serializeLayoutsForExport(appState.savedLayouts);
+			downloadJsonFile('see-no-silence-layouts.json', json);
+			const count = appState.savedLayouts.length;
+			showStatus(`Exported ${count} saved ${count === 1 ? 'layout' : 'layouts'}.`);
+			return;
+		}
+
+		const activeBuiltIn = LAYOUT_PRESETS.find((preset) => preset.id === appState.activePresetId);
+		const fallbackName = activeBuiltIn?.name ?? 'Custom Layout';
+		const snapshot = createSavedLayout(fallbackName, appState.circles);
+		if (!snapshot) {
+			showError(new Error('Nothing to export yet.'));
+			return;
+		}
+
+		const json = serializeLayoutsForExport([snapshot]);
+		downloadJsonFile(`see-no-silence-${slugifyFilename(snapshot.name)}.json`, json);
+		showStatus(`Exported "${snapshot.name}".`);
+	}
+
+	function exportSingleLayout(layoutId: string): void {
+		const layout = appState.savedLayouts.find((item) => item.id === layoutId);
+		if (!layout) return;
+
+		const json = serializeLayoutsForExport([layout]);
+		downloadJsonFile(`see-no-silence-${slugifyFilename(layout.name)}.json`, json);
+		showStatus(`Exported layout "${layout.name}".`);
+	}
+
+	function triggerLayoutImport(): void {
+		layoutImportInput?.click();
+	}
+
+	async function importLayoutsFromFile(file: File): Promise<void> {
+		clearError();
+		try {
+			const text = await file.text();
+			const result = parseImportedLayouts(text);
+			if (result.error || result.layouts.length === 0) {
+				showError(new Error(result.error ?? 'No valid layouts found in file.'));
+				return;
+			}
+
+			const { merged, added } = mergeImportedLayouts(appState.savedLayouts, result.layouts);
+			if (!persistSavedLayouts(merged)) {
+				showError(new Error('Could not save imported layouts to local storage.'));
+				return;
+			}
+
+			appState.savedLayouts = merged;
+			if (added[0]) {
+				applyLayoutPreset(added[0].id, false);
+			}
+
+			const message =
+				added.length === 1
+					? `Imported layout "${added[0].name}".`
+					: `Imported ${added.length} layouts.`;
+			showStatus(message);
+		} catch {
+			showError(new Error('Failed to read the selected layout file.'));
+		}
+	}
+
+	async function handleLayoutImportChange(event: Event): Promise<void> {
+		const input = event.target as HTMLInputElement | null;
+		const file = input?.files?.[0];
+		if (!file) return;
+		await importLayoutsFromFile(file);
+		if (input) input.value = '';
+	}
+
+	function saveColorPalette(name: string, colors: readonly string[]): boolean {
+		const saved = createSavedPalette(name, colors);
+		if (!saved) {
+			showError(new Error('Enter a palette name and add at least one color stop.'));
+			return false;
+		}
+
+		const nextPalettes = [saved, ...appState.savedPalettes];
+		if (!persistSavedPalettes(nextPalettes)) {
+			showError(new Error('Could not save color palette to local storage.'));
+			return false;
+		}
+
+		appState.savedPalettes = nextPalettes;
+		showStatus(`Saved palette "${saved.name}".`);
+		return true;
+	}
+
+	function deleteSavedPalette(paletteId: string): void {
+		const target = appState.savedPalettes.find((palette) => palette.id === paletteId);
+		if (!target) return;
+
+		const nextPalettes = appState.savedPalettes.filter((palette) => palette.id !== paletteId);
+		if (!persistSavedPalettes(nextPalettes)) {
+			showError(new Error('Could not update local storage.'));
+			return;
+		}
+
+		appState.savedPalettes = nextPalettes;
+		showStatus(`Deleted palette "${target.name}".`);
 	}
 
 	function addCircle(): void {
 		const nextCircle = createDefaultCircle(appState.circles.length);
-		appState.circles.push(nextCircle);
+		appState.circles.unshift(nextCircle);
 		appState.selectedCircleId = nextCircle.id;
 		appState.activePresetId = 'custom';
 		controller.notifySceneChanged();
-		announce(`Added circle ${appState.circles.length}.`);
+		announce(`Added ${nextCircle.name} at top of layers.`);
 	}
 
 	function duplicateCircle(circleId: string): void {
-		const source = appState.circles.find((c) => c.id === circleId);
-		if (!source) return;
+		const sourceIndex = appState.circles.findIndex((c) => c.id === circleId);
+		if (sourceIndex === -1) return;
+		const source = appState.circles[sourceIndex];
 
 		const copy: CircleConfig = {
 			...source,
 			id: createCircleId(),
+			name: sanitizeName(
+				`${getCircleDisplayName(source, sourceIndex)} Copy`,
+				`Circle ${appState.circles.length + 1}`
+			),
 			colors: [...source.colors],
 			centerX: Math.min(0.9, source.centerX + 0.06),
 			centerY: Math.min(0.9, source.centerY + 0.06)
 		};
-		appState.circles.push(copy);
+		appState.circles.splice(sourceIndex, 0, copy);
 		appState.selectedCircleId = copy.id;
 		appState.activePresetId = 'custom';
 		controller.notifySceneChanged();
-		announce('Duplicated circle.');
+		announce(`Duplicated ${getCircleDisplayName(source, sourceIndex)}.`);
+	}
+
+	function reorderCircles(fromIndex: number, toIndex: number): void {
+		if (fromIndex === toIndex) return;
+		const moved = appState.circles[fromIndex];
+		if (!moved) return;
+
+		appState.circles = moveArrayItem(appState.circles, fromIndex, toIndex);
+		appState.activePresetId = 'custom';
+		controller.notifySceneChanged();
+		announce(`Moved ${getCircleDisplayName(moved, toIndex)} to position ${toIndex + 1}.`);
 	}
 
 	function removeCircle(circleId: string): void {
@@ -568,8 +808,14 @@
 
 		const file = event.dataTransfer?.files?.[0];
 		if (!file) return;
+		if (file.type === 'application/json' || /\.json$/i.test(file.name)) {
+			await importLayoutsFromFile(file);
+			return;
+		}
 		if (!file.type.startsWith('audio/') && !/\.(wav|mp3|ogg|m4a|flac|aac|webm)$/i.test(file.name)) {
-			showError(new Error('Please drop a valid audio file (WAV, MP3, OGG, FLAC, M4A).'));
+			showError(
+				new Error('Please drop a valid audio file (WAV, MP3, OGG, FLAC, M4A) or layout JSON.')
+			);
 			return;
 		}
 		await loadAudioFile(file);
@@ -591,6 +837,15 @@
 		accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.webm"
 		aria-label="Upload audio file"
 		onchange={handleFileInputChange}
+		class="sr-only"
+	/>
+
+	<input
+		bind:this={layoutImportInput}
+		type="file"
+		accept="application/json,.json"
+		aria-label="Import layouts JSON file"
+		onchange={handleLayoutImportChange}
 		class="sr-only"
 	/>
 
@@ -618,6 +873,7 @@
 		editMode={appState.editMode}
 		sourceType={appState.sourceType}
 		activePresetId={appState.activePresetId}
+		savedLayouts={appState.savedLayouts}
 		isFullscreen={appState.isFullscreen}
 		canFullscreen={appState.canFullscreen}
 		menuOpen={appState.mobileMenuOpen}
@@ -645,6 +901,21 @@
 				✕
 			</button>
 		</div>
+	{:else if appState.statusMessage}
+		<div
+			role="status"
+			class="fixed top-[calc(4.5rem+env(safe-area-inset-top))] left-1/2 z-50 flex w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl border border-violet-400/40 bg-zinc-950/90 px-4 py-2.5 text-xs text-violet-100 shadow-xl backdrop-blur-md"
+		>
+			<span class="flex-1">{appState.statusMessage}</span>
+			<button
+				type="button"
+				onclick={clearStatus}
+				aria-label="Dismiss notification"
+				class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-violet-200 hover:bg-white/10"
+			>
+				✕
+			</button>
+		</div>
 	{/if}
 
 	{#if appState.sourceType === 'none' && !appState.editMode}
@@ -660,6 +931,9 @@
 			circles={appState.circles}
 			{selectedCircle}
 			selectedCircleId={appState.selectedCircleId}
+			activePresetId={appState.activePresetId}
+			savedLayouts={appState.savedLayouts}
+			savedPalettes={appState.savedPalettes}
 			editPreviewMode={appState.editPreviewMode}
 			{isAudioLive}
 			hasAudio={appState.sourceType !== 'none'}
@@ -671,8 +945,17 @@
 			onAddCircle={addCircle}
 			onDuplicateCircle={duplicateCircle}
 			onRemoveCircle={removeCircle}
+			onReorderCircles={reorderCircles}
 			onUpdateCircle={updateCircle}
 			onSetPreviewMode={setEditPreviewMode}
+			onSaveLayout={saveCurrentLayout}
+			onApplySavedLayout={applyLayoutPreset}
+			onDeleteSavedLayout={deleteSavedLayout}
+			onExportLayouts={exportLayouts}
+			onExportSingleLayout={exportSingleLayout}
+			onImportLayoutsClick={triggerLayoutImport}
+			onSavePalette={saveColorPalette}
+			onDeleteSavedPalette={deleteSavedPalette}
 			onToggleCollapse={toggleInspectorCollapse}
 			onToggleSnap={toggleSnap}
 			onTogglePlayback={togglePlayback}
@@ -704,8 +987,8 @@
 			class="pointer-events-none fixed inset-4 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-violet-400 bg-zinc-950/80 backdrop-blur-md"
 		>
 			<div class="text-center">
-				<p class="text-lg font-semibold text-white">Drop audio file to visualize</p>
-				<p class="mt-1 text-sm text-zinc-400">WAV, MP3, OGG, FLAC, or M4A</p>
+				<p class="text-lg font-semibold text-white">Drop audio file or layout JSON</p>
+				<p class="mt-1 text-sm text-zinc-400">WAV, MP3, OGG, FLAC, M4A, or exported .json</p>
 			</div>
 		</div>
 	{/if}

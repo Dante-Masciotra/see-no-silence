@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { DEMO_TRACK, LAYOUT_PRESETS } from '$lib/presets';
-	import type { AudioSourceType } from '$lib/types';
+	import type { AudioSourceType, SavedLayout } from '$lib/types';
 
 	interface Props {
 		visible: boolean;
 		editMode: boolean;
 		sourceType: AudioSourceType;
 		activePresetId: string;
+		savedLayouts?: readonly SavedLayout[];
 		isFullscreen: boolean;
 		canFullscreen?: boolean;
 		menuOpen?: boolean;
@@ -24,6 +25,7 @@
 		editMode,
 		sourceType,
 		activePresetId,
+		savedLayouts = [],
 		isFullscreen,
 		canFullscreen = true,
 		menuOpen = false,
@@ -87,13 +89,22 @@
 				id="layout-preset-select"
 				value={activePresetId}
 				onchange={(e) => onSelectPreset(e.currentTarget.value)}
-				class="rounded-full border border-white/10 bg-zinc-900/90 py-1.5 pr-7 pl-3 text-xs font-medium text-zinc-200 transition hover:border-white/25 focus:border-violet-400 focus:ring-2 focus:ring-violet-400/50 focus:outline-none"
+				class="max-w-44 rounded-full border border-white/10 bg-zinc-900/90 py-1.5 pr-7 pl-3 text-xs font-medium text-zinc-200 transition hover:border-white/25 focus:border-violet-400 focus:ring-2 focus:ring-violet-400/50 focus:outline-none"
 			>
-				{#each LAYOUT_PRESETS as preset (preset.id)}
-					<option value={preset.id}>{preset.name}</option>
-				{/each}
+				<optgroup label="Built-in" class="bg-zinc-900 text-zinc-400">
+					{#each LAYOUT_PRESETS as preset (preset.id)}
+						<option value={preset.id} class="bg-zinc-900 text-zinc-100">{preset.name}</option>
+					{/each}
+				</optgroup>
+				{#if savedLayouts.length > 0}
+					<optgroup label="Saved Layouts" class="bg-zinc-900 text-zinc-400">
+						{#each savedLayouts as layout (layout.id)}
+							<option value={layout.id} class="bg-zinc-900 text-zinc-100">{layout.name}</option>
+						{/each}
+					</optgroup>
+				{/if}
 				{#if activePresetId === 'custom'}
-					<option value="custom">Custom Layout</option>
+					<option value="custom" class="bg-zinc-900 text-zinc-100">Custom Layout</option>
 				{/if}
 			</select>
 
@@ -226,11 +237,20 @@
 					}}
 					class="w-full rounded-xl border border-white/15 bg-zinc-900 px-3 py-2.5 text-base font-medium text-zinc-100 focus:border-violet-400 focus:ring-2 focus:ring-violet-400/50 focus:outline-none"
 				>
-					{#each LAYOUT_PRESETS as preset (preset.id)}
-						<option value={preset.id}>{preset.name}</option>
-					{/each}
+					<optgroup label="Built-in" class="bg-zinc-900 text-zinc-400">
+						{#each LAYOUT_PRESETS as preset (preset.id)}
+							<option value={preset.id} class="bg-zinc-900 text-zinc-100">{preset.name}</option>
+						{/each}
+					</optgroup>
+					{#if savedLayouts.length > 0}
+						<optgroup label="Saved Layouts" class="bg-zinc-900 text-zinc-400">
+							{#each savedLayouts as layout (layout.id)}
+								<option value={layout.id} class="bg-zinc-900 text-zinc-100">{layout.name}</option>
+							{/each}
+						</optgroup>
+					{/if}
 					{#if activePresetId === 'custom'}
-						<option value="custom">Custom Layout</option>
+						<option value="custom" class="bg-zinc-900 text-zinc-100">Custom Layout</option>
 					{/if}
 				</select>
 			</div>

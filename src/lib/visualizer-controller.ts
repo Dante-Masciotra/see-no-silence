@@ -439,7 +439,9 @@ export class VisualizerController {
 		ctx.setTransform(this.viewport.dpr, 0, 0, this.viewport.dpr, 0, 0);
 		clearCanvas(ctx, this.viewport);
 
-		for (const circle of circles) {
+		// Paint back-to-front so index 0 is the topmost layer
+		for (let i = circles.length - 1; i >= 0; i--) {
+			const circle = circles[i];
 			const sampleCount = this.getSampleBarCount(circle);
 			const resting = this.getIdleRestingBuffer(sampleCount);
 			const lut = this.getColorLut(circle, sampleCount);
@@ -548,7 +550,9 @@ export class VisualizerController {
 		const sampleRate = this.audioEngine.sampleRate;
 		const glow = !this.reducedMotion;
 
-		for (const circle of circles) {
+		// Paint back-to-front so index 0 is the topmost layer
+		for (let i = circles.length - 1; i >= 0; i--) {
+			const circle = circles[i];
 			const sampleCount = this.getSampleBarCount(circle);
 			const dsp = this.getCircleDsp(circle.id, sampleCount);
 
@@ -576,7 +580,9 @@ export class VisualizerController {
 		let anyRemaining = false;
 		const glow = !this.reducedMotion;
 
-		for (const circle of circles) {
+		// Paint back-to-front so index 0 is the topmost layer
+		for (let i = circles.length - 1; i >= 0; i--) {
+			const circle = circles[i];
 			const sampleCount = this.getSampleBarCount(circle);
 			const dsp = this.getCircleDsp(circle.id, sampleCount);
 			if (dsp.envelope.decayToZero(dt)) {
@@ -604,7 +610,9 @@ export class VisualizerController {
 		const phase = this.reducedMotion ? 0 : timestamp / 1000;
 		let selectedCircle: CircleConfig | null = null;
 
-		for (const circle of circles) {
+		// Paint back-to-front so index 0 is the topmost layer, keeping the selected circle above for editing
+		for (let i = circles.length - 1; i >= 0; i--) {
+			const circle = circles[i];
 			const sampleCount = this.getSampleBarCount(circle);
 			const lut = this.getColorLut(circle, sampleCount);
 

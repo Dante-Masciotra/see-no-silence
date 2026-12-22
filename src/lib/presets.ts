@@ -63,6 +63,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 		createCircles: () => [
 			{
 				id: createCircleId(),
+				name: 'Main Ring',
 				startAngle: 0,
 				endAngle: 360,
 				barCount: 96,
@@ -84,6 +85,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 		createCircles: () => [
 			{
 				id: createCircleId(),
+				name: 'Bass Core',
 				startAngle: 0,
 				endAngle: 360,
 				barCount: 36,
@@ -98,6 +100,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 			},
 			{
 				id: createCircleId(),
+				name: 'Mid Ring',
 				startAngle: 0,
 				endAngle: 360,
 				barCount: 72,
@@ -112,6 +115,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 			},
 			{
 				id: createCircleId(),
+				name: 'Highs Halo',
 				startAngle: 0,
 				endAngle: 360,
 				barCount: 96,
@@ -135,6 +139,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 			return [
 				{
 					id: createCircleId(),
+					name: 'Bass Orbit',
 					startAngle: 0,
 					endAngle: 360,
 					barCount: 64,
@@ -149,6 +154,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 				},
 				{
 					id: createCircleId(),
+					name: 'Highs Orbit',
 					startAngle: 0,
 					endAngle: 360,
 					barCount: 64,
@@ -173,6 +179,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
 			return [
 				{
 					id: createCircleId(),
+					name: 'Horizon Arc',
 					startAngle: 270,
 					endAngle: 90,
 					barCount: 96,
