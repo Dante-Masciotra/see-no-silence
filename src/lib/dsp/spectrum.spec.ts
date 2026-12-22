@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+	formatFrequencyBandsBadge,
+	formatFrequencyBandsSummary,
+	FULL_FREQUENCY_BANDS,
+	normalizeFrequencyBands
+} from '../types';
+import {
 	computeBandBinSpecs,
+	computeMultiBandBinSpecs,
 	EnvelopeFollower,
-	FREQUENCY_BAND_RANGES,
+	mergeFrequencyRanges,
 	SlowAgc,
 	SpectrumBandSampler
 } from './spectrum';
 
 describe('DSP spectrum sampler & envelopes', () => {
 	it('computes monotonic log and mel band bin specs within Nyquist limits', () => {
-		const logSpecs = computeBandBinSpecs(2048, 48000, 32, FREQUENCY_BAND_RANGES.full, 'log');
-		const melSpecs = computeBandBinSpecs(2048, 48000, 32, FREQUENCY_BAND_RANGES.full, 'mel');
+		const logSpecs = computeBandBinSpecs(2048, 48000, 32, { minHz: 20, maxHz: 16000 }, 'log');
+		const melSpecs = computeBandBinSpecs(2048, 48000, 32, { minHz: 20, maxHz: 16000 }, 'mel');
 
 		expect(logSpecs).toHaveLength(32);
 		expect(melSpecs).toHaveLength(32);
@@ -64,11 +71,60 @@ describe('DSP spectrum sampler & envelopes', () => {
 
 		const bassOut = new Float32Array(16);
 		const highsOut = new Float32Array(16);
-		sampler.sample(fftDb, 48000, { barCount: 16, band: 'bass' }, bassOut);
-		sampler.sample(fftDb, 48000, { barCount: 16, band: 'highs' }, highsOut);
+		sampler.sample(fftDb, 48000, { barCount: 16, bands: ['sub', 'bass'] }, bassOut);
+		sampler.sample(fftDb, 48000, { barCount: 16, bands: ['high-mid', 'highs'] }, highsOut);
 
 		expect(Math.max(...bassOut)).toBeGreaterThan(0.4);
 		expect(Math.max(...highsOut)).toBe(0);
+	});
+
+	it('merges contiguous frequency bands and skips gaps for non-contiguous multi-band selections', () => {
+		expect(mergeFrequencyRanges(['bass', 'sub'])).toEqual([{ minHz: 20, maxHz: 250 }]);
+		expect(mergeFrequencyRanges(['sub', 'highs'])).toEqual([
+			{ minHz: 20, maxHz: 60 },
+			{ minHz: 8000, maxHz: 16000 }
+		]);
+		expect(mergeFrequencyRanges(FULL_FREQUENCY_BANDS)).toEqual([{ minHz: 20, maxHz: 16000 }]);
+
+		const multiSpecs = computeMultiBandBinSpecs(2048, 48000, 24, ['sub', 'highs'], 'log');
+		expect(multiSpecs).toHaveLength(24);
+
+		const sampler = new SpectrumBandSampler();
+		const fftDb = new Float32Array(2048).fill(-120);
+		// Put energy ONLY at ~1 kHz (midrange, bin ~85 at 48 kHz)
+		fftDb[84] = -14;
+		fftDb[85] = -12;
+		fftDb[86] = -14;
+
+		const vShapeOut = new Float32Array(24);
+		const midOut = new Float32Array(24);
+		sampler.sample(fftDb, 48000, { barCount: 24, bands: ['sub', 'bass', 'highs'] }, vShapeOut);
+		sampler.sample(fftDb, 48000, { barCount: 24, bands: ['mid'] }, midOut);
+
+		// Disjoint Sub+Bass+Highs must NOT pick up the 1 kHz midrange tone
+		expect(Math.max(...vShapeOut)).toBe(0);
+		expect(Math.max(...midOut)).toBeGreaterThan(0.4);
+
+		// Add an 80 Hz kick AND 12 kHz cymbal — both ends of the V-shape should respond
+		fftDb[7] = -12;
+		fftDb[1024] = -14;
+		sampler.sample(fftDb, 48000, { barCount: 24, bands: ['sub', 'bass', 'highs'] }, vShapeOut);
+		expect(Math.max(...vShapeOut.slice(0, 14))).toBeGreaterThan(0.35);
+		expect(Math.max(...vShapeOut.slice(14))).toBeGreaterThan(0.35);
+	});
+
+	it('normalizes and formats frequency band labels cleanly', () => {
+		expect(normalizeFrequencyBands(['highs', 'sub', 'sub'])).toEqual(['sub', 'highs']);
+		expect(normalizeFrequencyBands('bass')).toEqual(['sub', 'bass']);
+		expect(normalizeFrequencyBands('mids')).toEqual(['low-mid', 'mid']);
+		expect(normalizeFrequencyBands('highs')).toEqual(['high-mid', 'highs']);
+		expect(normalizeFrequencyBands([])).toEqual([...FULL_FREQUENCY_BANDS]);
+
+		expect(formatFrequencyBandsBadge(FULL_FREQUENCY_BANDS)).toBe('Full');
+		expect(formatFrequencyBandsBadge(['low-mid'])).toBe('L-Mid');
+		expect(formatFrequencyBandsBadge(['sub', 'highs'])).toBe('2 Bands');
+		expect(formatFrequencyBandsSummary(['sub', 'bass'])).toBe('20–250 Hz');
+		expect(formatFrequencyBandsSummary(['sub', 'highs'])).toBe('20–60 Hz · 8k–16k Hz');
 	});
 
 	it('EnvelopeFollower snaps fast on attack and decays smoothly on release with peak hold', () => {

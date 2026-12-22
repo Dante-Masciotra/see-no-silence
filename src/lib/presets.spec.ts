@@ -47,4 +47,14 @@ describe('presets & formatting', () => {
 		expect(portraitHorizon).toHaveLength(1);
 		expect(portraitHorizon[0].outerRadius).toBeLessThanOrEqual(0.5);
 	});
+
+	it('includes a Mid / Side stereo preset pairing mid and side channels', () => {
+		const midSidePreset = LAYOUT_PRESETS.find((preset) => preset.id === 'mid-side-stage');
+		expect(midSidePreset).toBeDefined();
+		if (!midSidePreset) return;
+
+		const circles = midSidePreset.createCircles();
+		expect(circles).toHaveLength(2);
+		expect(circles.map((c) => c.audioChannel)).toEqual(['mid', 'side']);
+	});
 });

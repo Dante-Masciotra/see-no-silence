@@ -1,5 +1,5 @@
 import { clamp } from './geometry';
-import type { AudioSourceType } from './types';
+import { AUDIO_CHANNEL_ORDER, type AudioChannelMode, type AudioSourceType } from './types';
 
 interface WindowWithWebkitAudio extends Window {
 	webkitAudioContext?: typeof AudioContext;
@@ -15,7 +15,20 @@ export class AudioEngine {
 	micStream?: MediaStream;
 	micSource?: MediaStreamAudioSourceNode;
 	audioUrl?: string;
-	private floatFrequencyBuffer = new Float32Array(0);
+	private channelAnalysers: Partial<Record<AudioChannelMode, AnalyserNode>> = {};
+	private analysisInput?: GainNode;
+	private channelSplitter?: ChannelSplitterNode;
+	private midSumGain?: GainNode;
+	private sideLeftGain?: GainNode;
+	private sideRightGain?: GainNode;
+	private sideSumGain?: GainNode;
+	private silentSink?: GainNode;
+	private channelBuffers: Record<AudioChannelMode, Float32Array<ArrayBuffer>> = {
+		mid: new Float32Array(0),
+		side: new Float32Array(0),
+		left: new Float32Array(0),
+		right: new Float32Array(0)
+	};
 	private _sourceType: AudioSourceType = 'none';
 	private _volume = 0.85;
 	private _muted = false;
@@ -74,11 +87,7 @@ export class AudioEngine {
 				return false;
 			}
 			this.audioContext = new AudioCtor();
-			this.analyser = this.audioContext.createAnalyser();
-			this.analyser.fftSize = DEFAULT_FFT_SIZE;
-			// Temporal smoothing is handled by our frame-rate-independent EnvelopeFollower
-			this.analyser.smoothingTimeConstant = 0;
-			this.floatFrequencyBuffer = new Float32Array(this.analyser.frequencyBinCount);
+			this.buildAnalysisGraph(this.audioContext);
 		}
 
 		if (!this.audioElement) {
@@ -105,23 +114,27 @@ export class AudioEngine {
 			};
 		}
 
-		if (!this.mediaSource && this.audioElement && this.analyser && this.audioContext) {
+		if (!this.mediaSource && this.audioElement && this.analysisInput && this.audioContext) {
 			this.mediaSource = this.audioContext.createMediaElementSource(this.audioElement);
-			this.mediaSource.connect(this.analyser);
-			this.analyser.connect(this.audioContext.destination);
+			this.ensureMediaRoutingConnected();
 		}
 
 		return true;
 	}
 
-	readFloatFrequencyData(): Float32Array | null {
-		if (!this.analyser) return null;
-		const binCount = this.analyser.frequencyBinCount;
-		if (this.floatFrequencyBuffer.length !== binCount) {
-			this.floatFrequencyBuffer = new Float32Array(binCount);
+	readFloatFrequencyData(channel: AudioChannelMode = 'mid'): Float32Array | null {
+		const targetAnalyser =
+			this.channelAnalysers[channel] ?? (channel === 'mid' ? this.analyser : undefined);
+		if (!targetAnalyser) return null;
+
+		const binCount = targetAnalyser.frequencyBinCount;
+		let buffer = this.channelBuffers[channel];
+		if (buffer.length !== binCount) {
+			buffer = new Float32Array(binCount);
+			this.channelBuffers[channel] = buffer;
 		}
-		this.analyser.getFloatFrequencyData(this.floatFrequencyBuffer);
-		return this.floatFrequencyBuffer;
+		targetAnalyser.getFloatFrequencyData(buffer);
+		return buffer;
 	}
 
 	async loadFile(file: File): Promise<boolean> {
@@ -186,11 +199,14 @@ export class AudioEngine {
 				}
 			});
 
-			// Disconnect analyser -> destination so microphone input never feeds back into speakers
-			this.analyser.disconnect();
+			// Disconnect media source from analysis tap; mic feeds ONLY the sidechain analysis tap
+			// (never speakers directly — silentSink has gain 0 so no microphone feedback occurs)
+			this.disconnectMediaSource();
 			this.micStream = stream;
 			this.micSource = this.audioContext.createMediaStreamSource(stream);
-			this.micSource.connect(this.analyser);
+			if (this.analysisInput) {
+				this.micSource.connect(this.analysisInput);
+			}
 			this._sourceType = 'mic';
 			return true;
 		} catch (error) {
@@ -304,7 +320,16 @@ export class AudioEngine {
 		}
 
 		this.mediaSource?.disconnect();
-		this.analyser?.disconnect();
+		this.analysisInput?.disconnect();
+		this.channelSplitter?.disconnect();
+		this.midSumGain?.disconnect();
+		this.sideLeftGain?.disconnect();
+		this.sideRightGain?.disconnect();
+		this.sideSumGain?.disconnect();
+		for (const channel of AUDIO_CHANNEL_ORDER) {
+			this.channelAnalysers[channel]?.disconnect();
+		}
+		this.silentSink?.disconnect();
 
 		if (this.audioContext && this.audioContext.state !== 'closed') {
 			void this.audioContext.close().catch(() => {
@@ -314,10 +339,107 @@ export class AudioEngine {
 
 		this.audioContext = undefined;
 		this.analyser = undefined;
+		this.channelAnalysers = {};
+		this.analysisInput = undefined;
+		this.channelSplitter = undefined;
+		this.midSumGain = undefined;
+		this.sideLeftGain = undefined;
+		this.sideRightGain = undefined;
+		this.sideSumGain = undefined;
+		this.silentSink = undefined;
 		this.mediaSource = undefined;
 		this.audioElement = undefined;
-		this.floatFrequencyBuffer = new Float32Array(0);
+		this.channelBuffers = {
+			mid: new Float32Array(0),
+			side: new Float32Array(0),
+			left: new Float32Array(0),
+			right: new Float32Array(0)
+		};
 		this._sourceType = 'none';
+	}
+
+	private buildAnalysisGraph(ctx: AudioContext): void {
+		const createChannelAnalyser = (): AnalyserNode => {
+			const node = ctx.createAnalyser();
+			node.fftSize = DEFAULT_FFT_SIZE;
+			// Temporal smoothing is handled by our frame-rate-independent EnvelopeFollower
+			node.smoothingTimeConstant = 0;
+			return node;
+		};
+
+		// Stereo input bus: mono sources automatically up-mix equally to L and R via 'speakers' rules
+		const analysisInput = ctx.createGain();
+		analysisInput.channelCount = 2;
+		analysisInput.channelCountMode = 'explicit';
+		analysisInput.channelInterpretation = 'speakers';
+
+		const splitter = ctx.createChannelSplitter(2);
+		analysisInput.connect(splitter);
+
+		// Mid = (L + R) / 2
+		const midSumGain = ctx.createGain();
+		midSumGain.gain.value = 0.5;
+		midSumGain.channelCount = 1;
+		midSumGain.channelCountMode = 'explicit';
+		splitter.connect(midSumGain, 0);
+		splitter.connect(midSumGain, 1);
+
+		// Side = (L - R) / 2
+		const sideLeftGain = ctx.createGain();
+		sideLeftGain.gain.value = 0.5;
+		const sideRightGain = ctx.createGain();
+		sideRightGain.gain.value = -0.5;
+		const sideSumGain = ctx.createGain();
+		sideSumGain.gain.value = 1;
+		sideSumGain.channelCount = 1;
+		sideSumGain.channelCountMode = 'explicit';
+		splitter.connect(sideLeftGain, 0);
+		splitter.connect(sideRightGain, 1);
+		sideLeftGain.connect(sideSumGain);
+		sideRightGain.connect(sideSumGain);
+
+		const midAnalyser = createChannelAnalyser();
+		const sideAnalyser = createChannelAnalyser();
+		const leftAnalyser = createChannelAnalyser();
+		const rightAnalyser = createChannelAnalyser();
+
+		midSumGain.connect(midAnalyser);
+		sideSumGain.connect(sideAnalyser);
+		splitter.connect(leftAnalyser, 0);
+		splitter.connect(rightAnalyser, 1);
+
+		// Pull all 4 analysers through a 0-gain sink so Safari/Firefox/Chrome always process every branch
+		// while producing pure digital silence at destination (zero mic feedback, untouched stereo output)
+		const silentSink = ctx.createGain();
+		silentSink.gain.value = 0;
+		midAnalyser.connect(silentSink);
+		sideAnalyser.connect(silentSink);
+		leftAnalyser.connect(silentSink);
+		rightAnalyser.connect(silentSink);
+		silentSink.connect(ctx.destination);
+
+		this.analysisInput = analysisInput;
+		this.channelSplitter = splitter;
+		this.midSumGain = midSumGain;
+		this.sideLeftGain = sideLeftGain;
+		this.sideRightGain = sideRightGain;
+		this.sideSumGain = sideSumGain;
+		this.silentSink = silentSink;
+		this.channelAnalysers = {
+			mid: midAnalyser,
+			side: sideAnalyser,
+			left: leftAnalyser,
+			right: rightAnalyser
+		};
+		this.analyser = midAnalyser;
+
+		const binCount = midAnalyser.frequencyBinCount;
+		this.channelBuffers = {
+			mid: new Float32Array(binCount),
+			side: new Float32Array(binCount),
+			left: new Float32Array(binCount),
+			right: new Float32Array(binCount)
+		};
 	}
 
 	private unlockAudioContext(): void {
@@ -328,13 +450,19 @@ export class AudioEngine {
 		}
 	}
 
-	private ensureMediaRoutingConnected(): void {
-		if (!this.analyser || !this.audioContext) return;
+	private disconnectMediaSource(): void {
+		if (!this.mediaSource) return;
 		try {
-			this.analyser.disconnect();
+			this.mediaSource.disconnect();
 		} catch {
 			// Ignore if not connected
 		}
-		this.analyser.connect(this.audioContext.destination);
+	}
+
+	private ensureMediaRoutingConnected(): void {
+		if (!this.mediaSource || !this.audioContext || !this.analysisInput) return;
+		this.disconnectMediaSource();
+		this.mediaSource.connect(this.audioContext.destination);
+		this.mediaSource.connect(this.analysisInput);
 	}
 }

@@ -219,4 +219,59 @@ describe('VisualizerController lifecycle, DSP, and edit-while-playing', () => {
 
 		controller.destroy();
 	});
+
+	it('reads each unique circle audioChannel once per frame without redundant FFT reads', async () => {
+		const midCircle1 = { ...createDefaultCircle(0), audioChannel: 'mid' as const };
+		const midCircle2 = { ...createDefaultCircle(1), audioChannel: 'mid' as const };
+		const sideCircle = { ...createDefaultCircle(2), audioChannel: 'side' as const };
+		const leftCircle = { ...createDefaultCircle(3), audioChannel: 'left' as const };
+
+		const fftByChannel = {
+			mid: new Float32Array(2048).fill(-24),
+			side: new Float32Array(2048).fill(-30),
+			left: new Float32Array(2048).fill(-18),
+			right: new Float32Array(2048).fill(-40)
+		};
+
+		const readFloatFrequencyData = vi.fn(
+			(channel: 'mid' | 'side' | 'left' | 'right' = 'mid') => fftByChannel[channel]
+		);
+
+		const mockEngine = {
+			sampleRate: 48000,
+			sourceType: 'demo',
+			isMicActive: false,
+			readFloatFrequencyData,
+			loadUrl: vi.fn(async () => true),
+			play: vi.fn(async () => true),
+			stopPlayback: vi.fn(),
+			destroy: vi.fn()
+		} as unknown as AudioEngine;
+
+		const { canvas } = createMockCanvas();
+		const controller = new VisualizerController(
+			{
+				getCircles: () => [midCircle1, midCircle2, sideCircle, leftCircle],
+				getSelectedCircleId: () => midCircle1.id
+			},
+			mockEngine
+		);
+
+		controller.setCanvas(canvas);
+		controller.setViewport(800, 600, 1);
+
+		await controller.loadDemo('/audio/dantes-beatz.mp3', true);
+		const [id, cb] = Array.from(rafQueue.entries())[0];
+		rafQueue.delete(id);
+		cb(100);
+
+		// 4 circles using 3 unique channels (mid x2, side x1, left x1) -> exactly 3 reads
+		expect(readFloatFrequencyData).toHaveBeenCalledTimes(3);
+		expect(readFloatFrequencyData).toHaveBeenCalledWith('mid');
+		expect(readFloatFrequencyData).toHaveBeenCalledWith('side');
+		expect(readFloatFrequencyData).toHaveBeenCalledWith('left');
+		expect(readFloatFrequencyData).not.toHaveBeenCalledWith('right');
+
+		controller.destroy();
+	});
 });
